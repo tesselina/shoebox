@@ -47,6 +47,18 @@ needed for it. A button "Play converted" in the info panel (shown when ffmpeg
 is there) covers the case the browser cannot detect (picture, but no sound
 from AC-3).
 
+Two exceptions to "the browser decides first":
+
+- **MPEG transport and program streams** (`.mpg .mpeg .mts .m2ts .ts`) are
+  always played converted, without the try with the original: Safari freezes
+  on a seek in them and raises no error, so the fall-back would never fire. It
+  is a list of endings in the page, easy to extend.
+- **Silent audio.** Chrome plays some codecs (IMA ADPCM in a `.mov`) silently
+  without any error. Besides the always-offered "Play converted" button, the
+  page checks after about one second of playback that audio was decoded
+  (`webkitAudioDecodedByteCount > 0` in Chrome, where it exists) and falls back
+  if not. This is a heuristic: verify it per browser when the lightbox is built.
+
 **Converted stream.** `GET /api/lib/<id>/file/<file>/playback?start=<seconds>`:
 
 - Runs ffmpeg (`media::find_ffmpeg`, the one next to the program) with the
@@ -65,10 +77,13 @@ from AC-3).
     preceded by `yadif=deint=interlaced` (interlaced `.mts` needs it; progressive
     frames pass unchanged, so it is always on). ffmpeg rotates by itself.
   - **macOS**: `-hwaccel videotoolbox` for the decode and `h264_videotoolbox`
-    for the encode (much faster, and no GPL encoder is needed in the build);
-    `libx264` only if the ffmpeg next to the program has it. Speed is the risk
-    (see "Spike results"): 4K HEVC 10-bit ran at 1.3-1.5x real time on 4 cores
-    without hardware help.
+    for the encode (up to twice as fast), **only when the source video codec is
+    H.264 or HEVC and its height is at least 720**. Everything else (MJPEG,
+    H.263, MPEG-1/2/4, small sizes) goes straight to `libx264` in software:
+    VideoToolbox rejects 320x240 (error -12903) and aborts on H.263. If a
+    VideoToolbox run fails before its first output, the run is repeated in
+    software. Speed is the risk (see "Spike results"): 4K HEVC 10-bit ran at
+    1.0-1.5x real time without hardware help.
 - A video that is already H.264/AAC in a container the browser does not know
   (`.mkv`, `.avi`, `.ts`, `.mov`) is remuxed with `-c copy` instead (detected
   from ffmpeg's `-i` stream lines). A step of its own, built second.
@@ -121,7 +136,8 @@ keys, full screen). On `seeking` outside the buffered range the page asks
 `playback?start=<t>` again and appends the new stream. In Safari without MSE
 (iPhone before iOS 17.1) there is no converted playback; the notice stays.
 
-**What is not done.** No second size, no audio track choice, no subtitles, no
+**What is not done.** No second size (capping the output at 1280 for sources
+above 1080p is an optional later idea, not built; the user's library has no 4K), no audio track choice, no subtitles, no
 cut of a video, no keeping the result for the next time (that is the point),
 no conversion for videos in a **read-only library** that cannot be read (the
 rules for those do not change: reading is allowed, nothing is written).
@@ -150,8 +166,9 @@ the README and decisions.md still holds for the archive.
   source named there (`scripts/third-party-licenses.py` and its check know
   about it). The guide names the download and the source. Not legal advice;
   look at it again before giving shoebox to others (open.md, section 6).
-- macOS: BtbN has no Mac build and the source is not settled; the Mac test
-  ("On a Mac", below) decides it. A file fetched by the program itself should
+- macOS: BtbN has no Mac build; evermeet.cx works on an Intel Mac (see
+  "Decided"), Apple Silicon and the download's URL and checksum are still to
+  be verified. A file fetched by the program itself should
   carry no quarantine mark; verify on a real Mac, and that the build runs on
   Apple Silicon (Rosetta) or choose an arm64 one.
 
@@ -185,10 +202,18 @@ index; the original is never replaced.
   stream is asked for only after `error` or `videoWidth == 0`, never for a
   video that plays; a seek outside the buffer asks `?start=` again; leaving
   the lightbox or stepping to the next photo aborts the request; the 503
-  and the 403 notice are shown; the motion of a Live Photo falls back the same way, and its `ended` still
-  removes the video (`$('lb-live')` in `app.js` depends on `v.onended`); each of
-  the errors under "Design" shows its own notice; the button "Play converted" only when the server says
-  ffmpeg exists.
+  and the 403 notice are shown; the motion of a Live Photo falls back the same
+  way, and its `ended` still removes the video (`$('lb-live')` in `app.js`
+  depends on `v.onended`); each of the errors under "Design" shows its own
+  notice; the button "Play converted" only when the server says ffmpeg exists;
+  **a video with an ending from the transport-stream list is asked for converted
+  at once, one with another ending is not; a video with no decoded audio bytes
+  after about a second falls back, one with audio does not** (fake clock, fake
+  `webkitAudioDecodedByteCount`).
+- **Server, argument builder** (a Rust test of `playback.rs`, no ffmpeg run):
+  VideoToolbox is chosen only on macOS for an H.264 or HEVC source of at least
+  720 lines; MJPEG, H.263, MPEG-1/2/4 and small sizes get `libx264`; a failed
+  VideoToolbox run before its first output is repeated in software.
 - **Real server** (`keyboard.mjs` or a new short file): one HEVC fixture is
   played converted in Chromium, `currentTime` advances, and a seek works; a
   short Live Photo clip (3 s) is opened through the fall-back and left to run to
@@ -203,14 +228,15 @@ index; the original is never replaced.
 0. **Spike** (done in Chromium on Linux, on branch
    `claude/video-playback-spike`, not in main; results below). MSE is enough,
    option C (segments) is not needed. Left for people with the machines: the
-   Mac checklist below, Firefox, Safari, Windows.
+   Firefox, Apple Silicon, the evermeet download's URL and checksum, Windows;
+   the Intel Mac is done ("Mac (Intel)" below).
 1. The ffmpeg add-on installer (`install-ffmpeg.sh` / `.ps1` next to the
    recognizer's, list of URLs and checksums, called from the start file only,
    no button in the Control Panel), the licence entry, a test that the
    checksums in the list and in the installer agree (like
-   `core/tests/recognize.rs`). **Blocked on macOS**: BtbN has no Mac build; the
-   source is settled by the Mac test (done by the user). Linux and Windows
-   can be built first from BtbN.
+   `core/tests/recognize.rs`). **macOS waits for the evermeet.cx URL and
+   checksum to be verified** (and Apple Silicon); Linux and Windows can be
+   built first from BtbN.
 2. `playback.rs`: the buffer, the ffmpeg run under the guard, `playback` and
    `playback/info`; Rust tests.
 3. Lightbox: the error fallback, MSE player, notice, button; texts in
@@ -227,9 +253,12 @@ index; the original is never replaced.
 
 - **Source of the download: builds of third parties**, one URL and SHA-256
   per system in one list. BtbN `*-gpl` for Linux (x64, arm64) and Windows
-  (x64, arm64), checked in the spike (libx264, runs); macOS (no BtbN build) is
-  still to be settled by the Mac test (evermeet.cx and others were not
-  reachable from the spike VM). The list is **updated with every release**:
+  (x64, arm64), checked in the spike (libx264, runs). **macOS: evermeet.cx**
+  works on an Intel Mac (libx264 and VideoToolbox present, no quarantine mark,
+  no Gatekeeper prompt). Apple Silicon is unverified (the x86_64 binary should
+  run under Rosetta; not tested). The URL, version naming and checksum of the
+  evermeet download are still to be verified from a machine with network
+  access. The list is **updated with every release**:
   BtbN keeps only the last 14 daily builds and the last of each month for 24
   months, so each release pins a current dated tag
   (`autobuild-YYYY-MM-DD-HH-MM`, never `latest`). An **old release is
@@ -334,18 +363,58 @@ web fetcher), so those four are **not checked**. GitHub was reachable:
 The BtbN Linux build is not fully static: it needs glibc 2.28 (Debian 10,
 Ubuntu 18.10 and newer) and kernel 4.18. It ran here (glibc 2.39). The archive is
 146 MB. BtbN could serve Linux and Windows from one list, which leaves macOS as
-the only open source (the blocker for build step 1).
+the only open source (since then evermeet.cx was tried on an Intel Mac, see "Mac (Intel)").
 
-**Not tested** (no Firefox or WebKit could be downloaded; no Mac, no Windows):
-Firefox; Safari (MSE; HEVC plays there natively, so the fall-back matters for
-`.mts`/`.mkv` only); macOS speed with and without VideoToolbox (Intel and
-Apple Silicon); any macOS build of ffmpeg (libx264, architecture, Rosetta,
-quarantine of a file fetched by the program); the Linux/Windows builds of
-johnvansickle.com and gyan.dev; Windows builds and browsers; `-hwaccel
-videotoolbox`; `yadif` on the `.mts`; `-output_ts_offset` as an alternative to
+**Not tested** (Linux VM: no Firefox or WebKit; no Windows): Firefox; Apple
+Silicon; ffmpeg's CPU after a 2 minute pause on a Mac (measured on Linux);
+an ffmpeg downloaded with Safari (quarantine); interlaced sources (`yadif`);
+the Linux/Windows builds of johnvansickle.com and gyan.dev; Windows builds
+and browsers; `-output_ts_offset` as an alternative to
 `timestampOffset`; the `ended` event of the Live Photo clip.
 
-**On a Mac** (for a person; the spike server is `server.mjs` on the spike
+**Mac (Intel).** The user's MacBook: macOS 12.7.6, i7-6700HQ (4 cores, 8
+threads), 16 GB. ffmpeg: evermeet.cx x86_64 build `N-127085-g0eb6a369c69-tessus`
+(libx264, `h264_videotoolbox`, `hevc_videotoolbox`, hwaccel videotoolbox; no
+quarantine mark, started without a Gatekeeper prompt; the exact download URL, zip
+name and checksum were not noted). The drive has no real 4K and no `.mts` or
+`.mkv`: the 4K and the `.mts` below are synthetic.
+
+Speed, 3 runs of 60 s each (x real time; in brackets ffmpeg's cores and RSS):
+
+| Video | Software | VideoToolbox |
+|---|---|---|
+| 4K HEVC Main10 (synthetic) | 1.01-1.05 (7.1 cores, 912 MB) | 1.17-1.24 (1.3 cores, 585 MB) |
+| 1080p HEVC Main10 (real, IMG_3355) | 1.40-1.53 | 2.83-2.88 |
+| 1080p HEVC (real, IMG_7705) | 2.33-2.38 | 3.24-3.36 |
+| MPEG-2 `.mts` (synthetic) | 2.2 | 4.3-4.7 |
+
+Old camera videos (1 run each, software, x real time): AVI MJPEG yuvj422p
+320x240 15 fps + PCM 11 kHz mono 41; MOV H.263 352x288 + mu-law 7.5 kHz 44; MOV
+H.264 640x480 + IMA ADPCM 13.5; MPG MPEG-1 640x480 + MP2 24; AVI MJPEG 320x240 +
+PCM 44.1 kHz 23; 3GP MPEG-4 Part 2 800x480 + AMR-NB 24; AVI MJPEG 1280x720 + PCM
+22 kHz 3.6; MP4 MPEG-4 Part 2 640x480 + AAC 5.9 (not played in a browser).
+Colours are right (full range yuvj422p to yuv420p, black stays black); low
+sample rates (7-11 kHz AAC) play in Chrome, `-ar 44100` is not needed. No file
+was interlaced.
+
+VideoToolbox rejects 320x240 (error -12903) and aborts on H.263 hardware
+decode.
+
+Browsers (Chrome 150, Safari 17.6; Firefox not tested):
+
+- Chrome falls back correctly (MSE) for AVI, H.263, 3GP, MPG and `.mts`; it
+  plays HEVC natively on this Mac.
+- Safari plays almost everything itself and fell back to MSE only for 4K HEVC
+  Main10 (works, seeking sluggish).
+- Safari's own playback freezes on a seek in MPEG-TS and MPEG-PS/MPEG-1 (`.mts`,
+  `.mpg`) with no error, so the fall-back never triggers.
+- Chrome plays the H.264 + IMA ADPCM MOV silently, with no error and no
+  fall-back.
+
+These four results are why "Design" has the VideoToolbox rule, the list of
+endings and the audio check.
+
+**Checklist for a Mac** (what is still open; for a person; the spike server is `server.mjs` on the spike
 branch, started with `--cmd gop2`, `--vt 1` for VideoToolbox):
 
 1. Fetch a macOS ffmpeg with curl into a scratch folder (evermeet.cx or
@@ -353,7 +422,7 @@ branch, started with `--cmd gop2`, `--vt 1` for VideoToolbox):
    `file` (x86_64 or arm64), `-encoders | grep -E 'libx264|videotoolbox'`,
    `-hwaccels`. Does it start without a Gatekeeper prompt? Once more with a
    copy downloaded in Safari. On Apple Silicon: does an x86_64 build run
-   (Rosetta)?
+   (Rosetta)? (Intel Mac: done, see above.)
 2. Speed, on the old Intel MacBook and on Apple Silicon: the drain benchmark
    on a 4K HEVC video with and without `--vt 1`; "speedX" below 1.0 means
    playback stalls.
