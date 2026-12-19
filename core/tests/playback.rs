@@ -902,9 +902,15 @@ fn the_real_ffmpeg_makes_a_stream_from_the_start_asked_for() {
     assert_eq!(&k[..2], ["ftyp", "moov"]);
     assert!(k[2..].chunks(2).all(|p| p == ["moof", "mdat"]), "{k:?}");
     let t = times(&body);
-    // A keyframe every 2 s: fragments of about 2 s.
-    assert!((5..=8).contains(&t.len()), "{t:?}");
-    assert!(t.windows(2).all(|w| (w[1] - w[0] - 2.0).abs() < 0.2), "{t:?}");
+    // A keyframe at least every 2 s (`-force_key_frames`), so a fragment
+    // begins at each 2 s mark. The encoder may add more: VideoToolbox on the
+    // macOS runners makes one every 0.4 s, libx264 one at a scene cut.
+    let encoder = info(addr)["encoder"].clone();
+    assert!(t.len() >= 6 && t[0] == 0.0, "{encoder}: {t:?}");
+    assert!(t.windows(2).all(|w| w[1] - w[0] < 2.1), "{encoder}: {t:?}");
+    for mark in [2.0, 4.0, 6.0, 8.0, 10.0] {
+        assert!(t.iter().any(|x| (x - mark).abs() < 0.1), "{encoder}: no fragment at {mark} s: {t:?}");
+    }
 
     let r = open(addr, &format!("/api/files/{id}/playback?start=6"), &[]);
     assert_eq!(r.header("x-reused"), Some("1"), "inside the buffer");
