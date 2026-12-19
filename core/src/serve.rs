@@ -4612,8 +4612,9 @@ async fn asset(uri: Uri) -> Response {
             HeaderValue::from_static(
                 // `form-action`, `base-uri` and `frame-ancestors` do not fall back
                 // to `default-src`: name them, so injected markup cannot post a
-                // form elsewhere or move the page's base.
-                "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; media-src 'self'; style-src 'self' 'unsafe-inline'; \
+                // form elsewhere or move the page's base. `media-src blob:`: the
+                // converted playback is a MediaSource of the page's own (playback.js).
+                "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; \
                  object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
             ),
         ),
