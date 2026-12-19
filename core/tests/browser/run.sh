@@ -10,10 +10,11 @@
 # run on drawn libraries, scanned and served on localhost: keyboard.mjs on
 # plain photos (make-library.py), faces-e2e.mjs on faces (make-faces.py) that
 # the fake recognizer finds, which is built next to shoebox (FAKE=path to use
-# another one). Which test goes where: "Browser tests" in docs/plan.md.
+# another one), playback-e2e.mjs on HEVC videos (make-videos.py) that the
+# server converts with the ffmpeg on PATH (skipped without one with libx265). Which test goes where: "Browser tests" in docs/plan.md.
 # ONLY=text runs only those face tests whose name has the text in it;
 # APP_JS=file has their pages run that app.js instead of core/web's (mocked)
-# or the one built into shoebox (e2e).
+# or the one built into shoebox (e2e); PLAYBACK_JS=file the same for playback.js.
 #
 # Needs a built shoebox binary (default: the host's release build), Python
 # with Pillow, and Node with Playwright and a Chromium (CHROME=path to use
@@ -69,4 +70,18 @@ serve "$WORK/Faces" $((PORT + 1))
 
 node "$HERE/keyboard.mjs" "http://localhost:$PORT/" || failed=1
 node "$HERE/faces-e2e.mjs" "http://localhost:$((PORT + 1))/" || failed=1
+
+# Converted video playback with the real ffmpeg (found on PATH, as the server
+# looks for it): only where one with libx265 is there to make the HEVC videos.
+status=0
+python3 "$HERE/make-videos.py" "$WORK/Videos" || status=$?
+if [ $status -eq 2 ]; then
+    echo "skipped playback-e2e.mjs: no ffmpeg with libx265 on PATH"
+elif [ $status -ne 0 ]; then
+    echo "make-videos.py failed" >&2; failed=1
+else
+    "$BIN" scan "$WORK/Videos" >"$WORK/videos.log" 2>&1 || { cat "$WORK/videos.log" >&2; exit 1; }
+    serve "$WORK/Videos" $((PORT + 2))
+    node "$HERE/playback-e2e.mjs" "http://localhost:$((PORT + 2))/" || failed=1
+fi
 exit $failed

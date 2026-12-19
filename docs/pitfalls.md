@@ -159,3 +159,10 @@ that the code alone does not show; remove one when the code it warns about is go
   still a PNG** (a map full of text, no console error). The pages send
   `Referrer-Policy: no-referrer`, so the tile images carry
   `referrerpolicy="origin"`.
+- **The page's Content-Security-Policy decides what a `<video>` may load.**
+  The converted playback (`core/web/playback.js`) gives the video a
+  MediaSource, whose address is `blob:`; with `media-src 'self'` Chromium
+  refused it ("Media load rejected by URL safety check", error 4), which the
+  page took for a video it cannot play. The fake browser of the mocked tests
+  has no CSP; only `playback-e2e.mjs` against the real server saw it.
+  `serve.rs` sends `media-src 'self' blob:`, `core/tests/serve.rs` checks it.

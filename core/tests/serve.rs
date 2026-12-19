@@ -564,6 +564,10 @@ fn the_page_takes_no_scripts_or_forms_from_elsewhere() {
     for directive in ["default-src 'self'", "object-src 'none'", "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'"] {
         assert!(csp.contains(directive), "{directive} missing in {csp}");
     }
+    // Videos come from the server or from the page's own MediaSource (the
+    // converted playback, `blob:`), from nowhere else.
+    let media = csp.split(';').map(str::trim).find(|d| d.starts_with("media-src")).unwrap_or_default();
+    assert_eq!(media, "media-src 'self' blob:", "{csp}");
     server.stop().unwrap();
 }
 

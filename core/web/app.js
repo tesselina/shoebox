@@ -2366,6 +2366,7 @@ function dropWarm() {
 }
 
 function stopMedia() {
+  stopPlayback();
   Array.prototype.forEach.call($('stage').querySelectorAll('video'), function (v) {
     v.pause();
     v.removeAttribute('src');
@@ -2409,19 +2410,17 @@ function showItem() {
   lb.hoverLine = null;
   stopDrawing();
 
+  var v = null;
   if (kind === 'v') {
-    var v = el('video');
+    v = el('video');
     v.controls = true;
     v.autoplay = true;
     v.playsInline = true;
     v.preload = 'metadata';
     v.poster = frames.cache[id] || thumbUrl(i);
-    v.src = fileBase(id) + '/original';
-    // An old camcorder format (.avi, .mkv, ...) the browser cannot decode: say so.
-    v.addEventListener('error', function () {
-      if (!v.parentNode || v.parentNode.querySelector('.lb-note')) return;
-      v.parentNode.appendChild(el('div', 'lb-note', tr('lb.video_unplayable')));
-    });
+    // Played once its name is known: some endings go converted at once
+    // (`playVideo` in playback.js, which also falls back when the browser
+    // cannot play the original).
     stage.appendChild(v);
   } else {
     var img = el('img');
@@ -2444,8 +2443,10 @@ function showItem() {
   dropWarm();
   lb.warm = warm;
 
-  api(fileBase(id)).then(function (info) {
+  var base = fileBase(id);
+  api(base).then(function (info) {
     if (state.open !== i) return;
+    if (v && v.parentNode && !playback.cur) playVideo(v, base, info.name);
     lb.details = info;
     markCollectionButton();
     $('lb-title').textContent = formatDate(info) + ' · ' + info.name;
@@ -2453,7 +2454,9 @@ function showItem() {
     drawFaces();
     syncTextButton();
     drawText();
-  }).catch(function () {});
+  }).catch(function () {
+    if (state.open === i && v && v.parentNode && !playback.cur) playVideo(v, base, null);
+  });
 }
 
 // Boxes around the faces (found by `shoebox recognize` or drawn by hand),
@@ -2756,6 +2759,7 @@ function renderPanelAll(info) {
   var text = infoText(info);
   if (text) panel.appendChild(text);
   var actions = el('div', 'actions');
+  playConvertedButton(actions, state.open);
   var open = el('button', 'btn quiet', tr('info.open_in', { name: driveName }));
   setTip(open, tr('info.open_in_hint'));
   open.onclick = function () { switchLibrary(lib.id, 'folder=' + info.folder_id); };
@@ -2847,6 +2851,7 @@ function renderPanel() {
   drawText();
 
   var actions = el('div', 'actions');
+  playConvertedButton(actions, state.open);
   infoReveal(actions, info);
   var move = el('button', 'btn quiet', tr('sel.move'));
   move.onclick = function () { moveDialog([info.id], function () { closeLightbox(); }); };
@@ -2944,22 +2949,28 @@ $('lb-info').onclick = function () {
   if (!p.hidden) renderPanel();
   else { geoCleanup(); drawFaces(); }
 };
-$('lb-live').onclick = function () {
+$('lb-live').onclick = function () { playLive(false); };
+
+// The motion of a Live Photo over its still, back to the still when it ends.
+// It falls back to the converted stream like a movie (`playVideo`), which
+// ends too (`endOfStream`). `converted`: "Play converted" in the info panel.
+function playLive(converted) {
   var d = state.data, id = d.ids[state.open], video = state.live[id];
   if (!video) return;
   var stage = $('stage');
   var still = stage.querySelector('img');
   // Pressed again while the motion plays: back to the still.
   var playing = stage.querySelector('video');
-  if (playing) { stopMedia(); playing.remove(); if (still) still.hidden = false; return; }
+  if (playing) { stopMedia(); playing.remove(); if (still) still.hidden = false; if (!converted) return; }
   var v = el('video');
   v.autoplay = true;
   v.playsInline = true;
-  v.src = fileBase(video) + '/original';
-  v.onended = function () { v.remove(); if (still) still.hidden = false; };
+  var back = function () { v.remove(); if (still) still.hidden = false; };
+  v.onended = back;
   if (still) still.hidden = true;
   stage.appendChild(v);
-};
+  playVideo(v, fileBase(video), null, { converted: converted, failed: back });
+}
 
 // p: a movie pauses or plays on, a Live Photo plays its motion (or stops it,
 // like the LIVE button). Space stays open/close on every item.
@@ -3085,6 +3096,7 @@ function fetchInfo() {
     $('title').textContent = info.name;
     state.reveal = revealLabel(info.reveal);
     state.exportOk = !!info.export;
+    playback.available = !!(info.playback && info.playback.available);
     applyExportOk();
     readOnly = !!info.read_only;
     document.body.classList.toggle('read-only', readOnly);

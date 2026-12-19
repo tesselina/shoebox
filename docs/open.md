@@ -197,9 +197,11 @@ ones you do not want.
   crops or a larger send size for small text; French or Italian letters (one
   line in the allow-list and a re-filter).
 - Search by what a picture shows (CLIP), also for borderline screenshots.
-- Play every video in the browser: converted by ffmpeg into memory only, no
-  copy on the drive and no trace on the computer. Design:
-  [design/video-playback.md](design/video-playback.md).
+- Play every video in the browser: the server and the lightbox are built
+  (converted by ffmpeg into memory only, no copy on the drive and no trace on
+  the computer); left are the ffmpeg installer, the remux of H.264 in foreign
+  containers and the checks in Safari, Firefox, on Apple Silicon and Windows.
+  Design: [design/video-playback.md](design/video-playback.md).
 - Identical-once in All drives also for renamed copies.
 - Run the ONNX models in Rust (`ort` or `tract`) and drop Python (see section 8).
 

@@ -138,6 +138,7 @@ in [open.md](open.md).
 | Groups in the search | 19 | done; hardware |
 | Hidden from the timeline | 20 | done; hardware, people counts open |
 | Year strip, rotate, decoders per build (AVFoundation, stored browser frames) | - | done; Media Foundation posters planned |
+| Converted video playback (ffmpeg into memory, the lightbox's MSE player) | - | done in Chromium on Linux; Safari, Firefox, Apple Silicon, Windows open; ffmpeg installer and remux planned |
 
 ## Licences
 
@@ -156,8 +157,8 @@ changes. Three layers, each checking what the others cannot:
 | Layer | Where | What it checks | Runs |
 |---|---|---|---|
 | API | `core/tests/*.rs` (e.g. `people.rs`) | every endpoint's reply for given bodies and parameters, on a real library: the server's side of each contract the page relies on (e.g. a naming reply's `person_data` equals that person's entry in `GET /people`) | `cargo test`, CI `test` |
-| Page, mocked | `core/tests/browser/faces-mocked.mjs` with `fake-api.mjs` | the page's logic: which requests it makes after each action and when, what it shows from a reply (the sidebar's people list), on a fake clock. No shoebox, no build: core/web as it is on disk | ~10 s |
-| Page, real server | `faces-e2e.mjs`, `keyboard.mjs` (`make-faces.py`, `make-library.py`, the fake recognizer) | what needs the real server: that the page and the server agree (the sidebar built from replies is what the server then lists), the grouping after a change, pages that need many endpoints (the viewer, a person's page, the grid) | ~20 s |
+| Page, mocked | `core/tests/browser/faces-mocked.mjs` with `fake-api.mjs` (and `fake-media.mjs` for the lightbox's videos) | the page's logic: which requests it makes after each action and when, what it shows from a reply (the sidebar's people list), on a fake clock. No shoebox, no build: core/web as it is on disk | ~10 s |
+| Page, real server | `faces-e2e.mjs`, `keyboard.mjs`, `playback-e2e.mjs` (`make-faces.py`, `make-library.py`, `make-videos.py`, the fake recognizer, the real ffmpeg) | what needs the real server: that the page and the server agree (the sidebar built from replies is what the server then lists), the grouping after a change, pages that need many endpoints (the viewer, a person's page, the grid) | ~20 s |
 
 `run.sh` runs both browser layers; CI runs it in `guide.yml` (every PR that
 touches `core/web`, `core/i18n`, `core/tests/browser` or the guide).

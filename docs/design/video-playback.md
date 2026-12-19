@@ -1,9 +1,11 @@
-# Playing every video in the browser (planned)
+# Playing every video in the browser (partly built)
 
-October 2026, not built. Linked from [open.md](../open.md). When it is built:
-the entry "Decoders" in [decisions.md](../decisions.md) loses "No
-transcoding", a rule in `CLAUDE.md` (Video playback, below), the guide in both
-languages, and this file is deleted.
+October 2026. Linked from [open.md](../open.md). The server (`playback.rs`,
+PR #197) and the lightbox (`core/web/playback.js`, PR #198) are built; the
+rule is in `CLAUDE.md` ("Video playback"), the decision in
+[decisions.md](../decisions.md) ("Decoders"), the guide and the README say how
+it works. Left: the ffmpeg installer and the remux ("To build"). When they are
+built, this file is deleted.
 
 ## Problem
 
@@ -59,7 +61,7 @@ Two exceptions to "the browser decides first":
   (`webkitAudioDecodedByteCount > 0` in Chrome, where it exists) and falls back
   if not. This is a heuristic: verify it per browser when the lightbox is built.
 
-**Converted stream.** `GET /api/lib/<id>/file/<file>/playback?start=<seconds>`:
+**Converted stream.** `GET /api/lib/<id>/files/<file>/playback?start=<seconds>`:
 
 - Runs ffmpeg (`media::find_ffmpeg`, the one next to the program) with the
   original as input and a **pipe as output**: `-nostdin -ss <start> -i <src>
@@ -129,9 +131,9 @@ the converted stream only: a `MediaSource`, one `SourceBuffer` fed from
 `playback?start=…`, the duration set from `GET …/playback/info` (the duration
 ffmpeg reads from the original). When the fall-back starts, **the original is
 paused at once** (its sound plays while `videoWidth` is 0). Each reply is
-appended with `SourceBuffer.timestampOffset` set to its `X-Start`; **set the
-offset first, then `abort()`**: on an ended MediaSource `abort()` throws, and
-setting the offset opens it again. The ordinary `<video controls>` stays (look,
+appended with `SourceBuffer.timestampOffset` set to its `X-Start`, after
+`abort()` resets the parser; **on an ended MediaSource only the offset is
+set**: `abort()` throws there, and setting the offset opens it again. The ordinary `<video controls>` stays (look,
 keys, full screen). On `seeking` outside the buffered range the page asks
 `playback?start=<t>` again and appends the new stream. In Safari without MSE
 (iPhone before iOS 17.1) there is no converted playback; the notice stays.
@@ -169,16 +171,11 @@ the README and decisions.md still holds for the archive.
 - macOS: BtbN has no Mac build; the source is evermeet.cx (see "Decided").
   A file fetched by the program itself (curl) carries no quarantine mark.
 
-## Rules to add to CLAUDE.md when built
-
-Video playback (`playback.rs`): the converted stream is made by an ffmpeg
-that reads the original under the guard and writes only to a pipe; its
-result lives in memory only, for one video at a time; nothing about it is
-written to a drive, to the program folder or anywhere on the computer (no
-temporary file, no log); it answers only to a request for a video in the
-index; the original is never replaced.
-
 ## Tests (by the rules in CLAUDE.md)
+
+The lightbox's tests are built: `faces-mocked.mjs` against `fake-api.mjs` and
+`fake-media.mjs` (a fake browser: decoding, MediaSource, SourceBuffer), and
+`playback-e2e.mjs` with the real ffmpeg. Still to write with the steps below:
 
 - **Rust API tests** (`core/tests`, with a fake `ffmpeg` script like the fake
   recognizer, and with the real one when `SHOEBOX_FIXTURES` is set):
@@ -194,28 +191,10 @@ index; the original is never replaced.
   anywhere under the temp directory, the program folder or the library during
   a run (directory listings before and after); a video in a read-only library
   plays and the library root is unchanged.
-- **Page against the fake API** (`faces-mocked.mjs`, fake clock; `fake-api.mjs`
-  answers `playback` and `playback/info` as the server does): the converted
-  stream is asked for only after `error` or `videoWidth == 0`, never for a
-  video that plays; a seek outside the buffer asks `?start=` again; leaving
-  the lightbox or stepping to the next photo aborts the request; the 503
-  and the 403 notice are shown; the motion of a Live Photo falls back the same
-  way, and its `ended` still removes the video (`$('lb-live')` in `app.js`
-  depends on `v.onended`); each of the errors under "Design" shows its own
-  notice; the button "Play converted" only when the server says ffmpeg exists;
-  **a video with an ending from the transport-stream list is asked for converted
-  at once, one with another ending is not; a video with no decoded audio bytes
-  after about a second falls back, one with audio does not** (fake clock, fake
-  `webkitAudioDecodedByteCount`).
 - **Server, argument builder** (a Rust test of `playback.rs`, no ffmpeg run):
   VideoToolbox is chosen only on macOS for an H.264 or HEVC source of at least
   720 lines; MJPEG, H.263, MPEG-1/2/4 and small sizes get `libx264`; a failed
   VideoToolbox run before its first output is repeated in software.
-- **Real server** (`keyboard.mjs` or a new short file): one HEVC fixture is
-  played converted in Chromium, `currentTime` advances, and a seek works; a
-  short Live Photo clip (3 s) is opened through the fall-back and left to run to
-  `ended` with no seek (the spike never saw it, see "Spike results"). Only
-  this layer shows that page and the real ffmpeg output agree.
 - Not tested: ffmpeg speed (a `scripts/bench-playback.py` on a 4K HEVC file:
   time to first fragment, CPU, peak memory against the budget).
 - Each test is proved by breaking the code on purpose, and run several times.
@@ -223,8 +202,8 @@ index; the original is never replaced.
 ## To build, in this order
 
 0. **Spike** (done in Chromium on Linux, on branch
-   `claude/video-playback-spike`, not in main, kept until build step 3 is merged;
-   results below). MSE is enough,
+   `claude/video-playback-spike`, not in main; no longer needed since the
+   lightbox is built, delete the branch; results below). MSE is enough,
    option C (segments) is not needed. Left for people with the machines: the
    Firefox, Apple Silicon (accepted risk, see "Decided"), Windows;
    the Intel Mac is done ("Mac (Intel)" below).
@@ -236,8 +215,8 @@ index; the original is never replaced.
    machine with network access to evermeet.cx; Linux and Windows from BtbN.
 2. **Built** (PR #197): `playback.rs`: the buffer, the ffmpeg run under the
    guard, `playback` and `playback/info`, `playback` in `/api/info`; Rust
-   tests (`core/tests/playback.rs`, the fake `shoebox-fake-ffmpeg`). No page
-   uses it yet. Not foreseen by the spike:
+   tests (`core/tests/playback.rs`, the fake `shoebox-fake-ffmpeg`). The
+   lightbox (PR #198) uses it. Not foreseen by the spike:
    - **Budget and a slow reader.** The spike paused ffmpeg only by the
      furthest reader, so a reader that stops reading kept every fragment it
      still had to send and the buffer grew past the budget. ffmpeg now also
@@ -267,15 +246,9 @@ index; the original is never replaced.
      failure stays.
    - **`HEAD` on the stream is 405**: axum answers it with the `GET` handler
      and drops the body, which would start a conversion for nothing.
-3. Lightbox: the error fallback, MSE player, notice, button; texts in
-   `en.json` and `de.json`; mocked tests; the common classes only (frontend
-   skill).
 4. Remux (`-c copy`) for H.264 in foreign containers.
-5. The guide (both languages: when a video is converted, that nothing is
-   saved, that it needs `ffmpeg` next to the program; "Where does ffmpeg
-   come from" already exists for posters), the rule in CLAUDE.md, the entry
-   in decisions.md (the download of ffmpeg, no transcoding any more), the
-   README section "Video previews", and this file deleted.
+5. The guide and the README for the installer (where ffmpeg comes from then),
+   the entry in decisions.md (the download of ffmpeg), and this file deleted.
 
 ## Decided
 
@@ -316,17 +289,16 @@ index; the original is never replaced.
   (`$('lb-live')` in `app.js` has no `error` handling today and gets it), in
   case a future browser stops playing them. Where the browser plays them
   nothing changes. `$('lb-live')` removes the video in `v.onended`, so the
-  fall-back player must fire `ended` for it too; the spike did not observe it
-  for the 3 s clip (its harness seeks past the end), so that is a test, not a
-  known fact (see "Tests").
+  fall-back player must fire `ended` for it too (`endOfStream()`): seen with
+  the real ffmpeg in `playback-e2e.mjs`, which the spike could not (its
+  harness seeks past the end).
 
 ## Spike results
 
 October 2026. The code and the raw numbers are on branch
-`claude/video-playback-spike` (PR 194), **not in main**: the spike code stays
-on that branch until the lightbox step (build step 3) is merged, because
-`spike/video-playback/page.html` is the reference for the MSE player; then the
-branch is deleted. PR 194 is closed without merging. **Result: MSE is enough,
+`claude/video-playback-spike` (PR 194), **not in main**:
+`spike/video-playback/page.html` was the reference for the lightbox's MSE
+player, which is built now, so the branch can be deleted. PR 194 is closed without merging. **Result: MSE is enough,
 segments (option C) are not needed**: a seek outside the buffer costs a restart
 of ffmpeg plus decoding from the source's keyframe, and segments made on demand
 would probably pay the same (reasoning, not measured). The changes the spike

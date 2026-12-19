@@ -215,8 +215,14 @@ are in `git log` (the old `docs/plan.md` and `docs/phaseN.md`).
   hashes are the same whichever computer made them. Video posters: the
   system's framework (AVFoundation on macOS), else an `ffmpeg` the user puts
   next to the program (GPL, 80-100 MB, never bundled), else a frame the browser
-  grabbed, re-encoded and stored. No transcoding: a video the browser cannot
-  play gets a notice and "Show in Finder".
+  grabbed, re-encoded and stored. **Playback**: the browser plays the
+  original; only when it cannot (an error, sound without a picture, a silent
+  original where Chrome counts audio, an MPEG transport or program stream,
+  which Safari freezes on a seek in) the same ffmpeg converts it to H.264/AAC
+  on the fly into memory, played through Media Source Extensions
+  (`playback.rs`, `core/web/playback.js`). No copy is kept, for the rules on
+  originals and no trace on the computer; only on this computer, one video at
+  a time. Without ffmpeg the notice and "Show in Finder" stay.
 - **Release folder**: three things on top (`Start shoebox.*`, `guide/`,
   `program/`), `libraries/` beside `program/` so `program/` can be replaced.
   The tag release is macOS only; Windows and Linux are built by hand
