@@ -22,7 +22,8 @@
 //!
 //! `-encoders` lists libx264, and h264_videotoolbox too when the program's
 //! name contains `vt`; `-hwaccels` lists videotoolbox then. A name with
-//! `nox264` lists no libx264.
+//! `nox264` lists no libx264. A name with `hangenc` never ends `-encoders`,
+//! one with `hanghw` never ends `-hwaccels`.
 
 use std::io::Write;
 use std::time::Duration;
@@ -135,6 +136,9 @@ fn main() {
     let name = std::path::Path::new(&args[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let vt = name.contains("vt");
     if args.iter().any(|a| a == "-encoders") {
+        if name.contains("hangenc") {
+            forever();
+        }
         println!("Encoders:\n V..... = Video\n ------");
         if !name.contains("nox264") {
             println!(" V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (codec h264)");
@@ -146,6 +150,9 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "-hwaccels") {
+        if name.contains("hanghw") {
+            forever();
+        }
         println!("Hardware acceleration methods:");
         if vt {
             println!("videotoolbox");

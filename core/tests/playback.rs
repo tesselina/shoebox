@@ -654,6 +654,48 @@ fn tool_dir(lib: &Library, kind: &str) -> PathBuf {
     dir
 }
 
+/// The pids of the processes running the program `exe` (Linux; elsewhere
+/// none are found).
+fn running(exe: &Path) -> Vec<u32> {
+    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+    dir.filter_map(Result::ok)
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| {
+            std::fs::read(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|c| c.split(|&b| b == 0).next() == Some(exe.as_os_str().as_encoded_bytes()))
+        })
+        .collect()
+}
+
+#[test]
+fn a_hanging_encoder_listing_is_killed_not_waited_for() {
+    let lib = library("pb-hang-list", &[("a.mov", "duration=4\nvt=ok")]);
+    for kind in ["hangenc", "vt-hanghw"] {
+        let dir = tool_dir(&lib, kind);
+        let ffmpeg = dir.join(exe(&format!("ffmpeg-{kind}")));
+        let s = Settings { videotoolbox: true, first_output: Duration::from_secs(1), ..settings(Some(ffmpeg.clone())) };
+        let server = serve_with(&lib, None, s);
+        let t = Instant::now();
+        let r = open(server.addr, &format!("/api/files/{}/playback", id_of(&lib, "a.mov")), &[]);
+        assert_eq!(r.status, 200, "{kind}");
+        let (body, complete) = r.finish();
+        assert!(complete, "{kind}");
+        assert!(t.elapsed() < Duration::from_secs(10), "{kind}: waited {:?}", t.elapsed());
+        // No listing to go by: libx264, as when it cannot be read; without
+        // `-hwaccels` VideoToolbox decodes in software.
+        let args = echo(&body).1;
+        if kind == "hangenc" {
+            assert_eq!(arg_after(&args, "-c:v"), Some("libx264"));
+        } else {
+            assert_eq!(arg_after(&args, "-c:v"), Some("h264_videotoolbox"));
+            assert!(!args.iter().any(|a| a == "-hwaccel"), "{args:?}");
+        }
+        wait_for(10, "ffmpeg to be done", || info(server.addr)["running"] == false);
+        assert_eq!(running(&ffmpeg), Vec::<u32>::new(), "{kind}: the hanging listing is killed");
+        server.stop().unwrap();
+    }
+}
+
 #[test]
 fn a_hanging_ffmpeg_is_killed_not_waited_for() {
     let lib = library(

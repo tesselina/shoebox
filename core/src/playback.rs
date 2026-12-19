@@ -989,14 +989,20 @@ impl Playback {
     /// Which encoder, from this ffmpeg's listings (asked once).
     fn plan(&self, ffmpeg: &Path) -> Option<Plan> {
         *self.plan.get_or_init(|| {
+            // An ffmpeg that hangs here is killed like a run without output;
+            // the plan then goes by nothing (libx264).
             let listing = |what: &str| {
-                let out = Command::new(ffmpeg)
+                let mut child = Command::new(ffmpeg)
                     .args(["-hide_banner", "-nostdin", what])
                     .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
                     .stderr(Stdio::null())
-                    .output()
+                    .spawn()
                     .ok()?;
-                out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+                let stdout = child.stdout.take().map(|o| std::thread::spawn(move || read_capped(o, 1 << 20)));
+                let success = wait_or_kill(&mut child, self.settings.first_output);
+                let text = stdout.and_then(|t| t.join().ok()).unwrap_or_default();
+                (success == Some(true)).then(|| String::from_utf8_lossy(&text).into_owned())
             };
             let encoders = listing("-encoders");
             let hwaccels = if self.settings.videotoolbox && encoders.is_some() { listing("-hwaccels") } else { None };
@@ -1169,21 +1175,28 @@ fn probe(ffmpeg: &Path, path: &Path, timeout: Duration) -> Option<MediaInfo> {
         .spawn()
         .ok()?;
     let stderr = child.stderr.take().map(|e| std::thread::spawn(move || read_capped(e, 1 << 16)));
-    let deadline = Instant::now() + timeout;
-    let finished = loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break true,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            _ => break false,
-        }
-    };
-    if !finished {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
+    let finished = wait_or_kill(&mut child, timeout).is_some();
     let text = stderr.and_then(|t| t.join().ok()).unwrap_or_default();
     // ffmpeg -i always exits 1 ("At least one output file must be specified").
     finished.then(|| parse_probe(&String::from_utf8_lossy(&text)))
+}
+
+/// Wait at most `timeout` for a short ffmpeg run, else kill it; reaped
+/// either way. `Some(success)` when it ended by itself.
+fn wait_or_kill(child: &mut std::process::Child, timeout: Duration) -> Option<bool> {
+    let deadline = Instant::now() + timeout;
+    let ended = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status.success()),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => break None,
+        }
+    };
+    if ended.is_none() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    ended
 }
 
 /// Read all of `r`, keeping the last `keep` bytes.
