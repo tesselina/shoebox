@@ -200,6 +200,10 @@ index; the original is never replaced.
      server's (`Shared::playback`), so two drives never convert at once.
    - A seek outside the buffer cuts the old reply off (an error, not an end)
      and reaps the old ffmpeg before the new one starts.
+   - **VideoToolbox on the macOS CI runner** made a keyframe, so a fragment,
+     every 0.4 s (12 frames), the 2 s marks among them: it plays, with more
+     boxes. Whether to cap it with `-g` is to be tried on a real Mac (step 3).
+     libx264 also adds one at a scene cut.
 3. Lightbox: the error fallback, MSE player, notice, button; texts in
    `en.json` and `de.json`; mocked tests; the common classes only (frontend
    skill).
