@@ -1963,7 +1963,7 @@ await test('a silent original (no audio decoded after a second) is played conver
   check(infos(lib, 3) === 1 && !streams(lib, 3).length, `no sound track: playback/info ${infos(lib, 3)}, streams [${streams(lib, 3)}]`);
 }));
 
-await test('without the audio counter (Safari, Firefox) and without a server that converts, a silent video stays as it is', await on('', videoLib(['A.MOV'], { counters: false }), async (p, lib) => {
+await test('without the audio counter (Safari, Firefox) a silent video stays as it is', await on('', videoLib(['A.MOV'], { counters: false }), async (p, lib) => {
   await openFirst(p, lib);
   check(!(await onVideo(p, "return 'webkitAudioDecodedByteCount' in v")), 'the fake browser has the counter');
   await meta(p, 1920);

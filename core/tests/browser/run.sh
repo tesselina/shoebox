@@ -13,7 +13,7 @@
 # another one). Which test goes where: "Browser tests" in docs/plan.md.
 # ONLY=text runs only those face tests whose name has the text in it;
 # APP_JS=file has their pages run that app.js instead of core/web's (mocked)
-# or the one built into shoebox (e2e).
+# or the one built into shoebox (e2e); PLAYBACK_JS=file the same for playback.js.
 #
 # Needs a built shoebox binary (default: the host's release build), Python
 # with Pillow, and Node with Playwright and a Chromium (CHROME=path to use
