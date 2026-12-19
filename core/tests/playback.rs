@@ -273,6 +273,24 @@ fn boxes(b: &[u8]) -> Vec<(String, &[u8])> {
     out
 }
 
+/// The kinds of the top-level boxes that came whole (a stream cut off ends inside one).
+fn whole_boxes(b: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + 16 <= b.len() {
+        let mut size = u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+        if size == 1 {
+            size = u64::from_be_bytes(b[at + 8..at + 16].try_into().unwrap()) as usize;
+        }
+        if size < 8 || at + size > b.len() {
+            break;
+        }
+        out.push(String::from_utf8_lossy(&b[at + 4..at + 8]).into_owned());
+        at += size;
+    }
+    out
+}
+
 /// The kinds in order, folding the fragments: `["ftyp", "moov", "moof", "mdat", …]`.
 fn kinds(b: &[u8]) -> Vec<String> {
     boxes(b).into_iter().map(|(k, _)| k).collect()
@@ -655,7 +673,8 @@ fn a_hanging_ffmpeg_is_killed_not_waited_for() {
         assert_eq!(r.status, 200);
         let (body, complete) = r.finish();
         assert!(!complete);
-        assert!(body.windows(4).filter(|w| w == b"moof").count() <= 2, "no more than its two fragments");
+        let whole = whole_boxes(&body);
+        assert!(whole.iter().filter(|k| *k == "moof").count() <= 2, "no more than its two fragments: {whole:?}");
     }
     wait_for(5, "ffmpeg to be gone", || info(addr)["running"] == false);
     server.stop().unwrap();
@@ -757,7 +776,8 @@ fn listing(dir: &Path, depth: usize, skip: &dyn Fn(&Path) -> bool) -> Listing {
 /// What a run may not change: the temp folder (other tests' libraries
 /// aside), the program's folders, the working folder, the library with its index.
 fn places(lib: &Library, ffmpeg: &Path) -> Vec<Listing> {
-    let other_tests = |p: &Path| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("shoebox-"));
+    // Other tests' folders (they run at the same time); a file is never skipped.
+    let other_tests = |p: &Path| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("shoebox-"));
     let exe_dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
     vec![
         // Only which names are there: other programs write their own files
@@ -828,21 +848,21 @@ fn a_video_in_a_read_only_library_plays() {
 // ---------------------------------------------------------------- the real ffmpeg
 
 /// The fixtures' H.264 video (12 s, 1280x720), with the real ffmpeg.
-fn real() -> Option<(Library, PathBuf)> {
+fn real(test: &str) -> Option<(Library, PathBuf)> {
     std::env::var_os("SHOEBOX_FIXTURES").filter(|f| !f.is_empty())?;
     let Some(ffmpeg) = shoebox::media::find_ffmpeg() else {
         eprintln!("SHOEBOX_FIXTURES is set, but there is no ffmpeg: the real-ffmpeg playback tests are skipped");
         return None;
     };
     home();
-    let lib = Library::new("pb-real");
+    let lib = Library::new(test);
     lib.scan_opts(true, false, false);
     Some((lib, ffmpeg))
 }
 
 #[test]
 fn the_real_ffmpeg_makes_a_stream_from_the_start_asked_for() {
-    let Some((lib, ffmpeg)) = real() else { return };
+    let Some((lib, ffmpeg)) = real("pb-real-stream") else { return };
     let before = lib.snapshot();
     let s = Settings { videotoolbox: cfg!(target_os = "macos"), first_output: Duration::from_secs(30), ..settings(Some(ffmpeg.clone())) };
     let server = serve_with(&lib, None, s);
@@ -880,7 +900,7 @@ fn the_real_ffmpeg_makes_a_stream_from_the_start_asked_for() {
 
 #[test]
 fn the_real_ffmpeg_is_killed_when_the_reader_goes() {
-    let Some((lib, ffmpeg)) = real() else { return };
+    let Some((lib, ffmpeg)) = real("pb-real-kill") else { return };
     let before = lib.snapshot();
     let server = serve_with(&lib, None, Settings { first_output: Duration::from_secs(30), ..settings(Some(ffmpeg)) });
     let addr = server.addr;
