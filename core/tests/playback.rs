@@ -248,6 +248,23 @@ impl Open {
         self.body()
     }
 
+    /// Read to the end, but for at most `secs`: (body, ended properly), or
+    /// `None` when it was still going then.
+    fn finish_within(mut self, secs: u64) -> Option<(Vec<u8>, bool)> {
+        let until = Instant::now() + Duration::from_secs(secs);
+        self.s.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        let mut buf = [0u8; 65536];
+        while Instant::now() < until {
+            match self.s.read(&mut buf) {
+                Ok(0) => return Some(self.body()),
+                Ok(n) => self.raw.extend_from_slice(&buf[..n]),
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => {}
+                Err(_) => return Some(self.body()),
+            }
+        }
+        None
+    }
+
     fn json(self) -> Value {
         let (b, _) = self.finish();
         serde_json::from_slice(&b).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&b)))
@@ -682,7 +699,9 @@ fn a_hanging_ffmpeg_is_killed_not_waited_for() {
 
 #[test]
 fn a_video_that_changes_while_it_is_converted_is_cut_off() {
-    let lib = library("pb-guard", &[("a.mov", "duration=3600\ndelay_ms=20")]);
+    // Ten hours at 20 ms a fragment: the end of the run is far away, so only
+    // the look while it runs can cut the stream off within seconds.
+    let lib = library("pb-guard", &[("a.mov", "duration=36000\ndelay_ms=20")]);
     let server = serve_with(&lib, None, Settings { linger: Duration::from_secs(600), ..fake() });
     let addr = server.addr;
     let id = id_of(&lib, "a.mov");
@@ -690,7 +709,7 @@ fn a_video_that_changes_while_it_is_converted_is_cut_off() {
     let (pid, _) = echo(&r.read_at_least(3000));
     // Touched (as a program that rewrites it would): same size, new mtime.
     set_mtime(&lib.path("a.mov"), 1_500_000_000_000_000_000);
-    let (_, complete) = r.finish();
+    let (_, complete) = r.finish_within(10).expect("still streaming 10 s after the original changed");
     assert!(!complete, "cut off");
     wait_for(5, "ffmpeg to be killed", || !alive(pid) && info(addr)["running"] == false);
     assert_eq!(get(addr, &format!("/api/files/{id}/playback")).status, 409);

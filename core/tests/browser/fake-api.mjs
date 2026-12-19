@@ -138,6 +138,11 @@ export function fakeLibrary() {
       pending: lib.pending, cards_left: lib.pending ? Math.max(0, 5 - lib.cards) : 0, wait_ms: lib.pending ? lib.waitMs : 0, pause_ms: lib.pending ? 30000 : 0,
     },
     text: { done: 0, total: 200, lines: lib.textLines }, reveal: 'Open folder', export: true, read_only: false,
+    // Converted video playback (`playback.rs`): the fake has no ffmpeg, so nothing is converted.
+    playback: {
+      available: false, conversions: 0, runs: 0, reused: 0, dropped: 0, evicted: 0, refused: 0, fallbacks: 0, peak_bytes: 0,
+      running: false, paused: false, readers: 0, bytes: 0, start: null, end: null, encoder: null,
+    },
   });
 
   // ---- changes, as the server makes them

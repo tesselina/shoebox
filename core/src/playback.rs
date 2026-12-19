@@ -1468,8 +1468,9 @@ mod tests {
             b"moof",
             &[
                 mp4_box(b"mfhd", &full(0, &1u32.to_be_bytes())),
-                traf(2, (seconds * 48000.0) as u64 + 100, false),
-                traf(1, (seconds * 90000.0) as u64, true),
+                // The sound starts a little earlier: the video's time is the fragment's.
+                traf(2, (seconds * 48000.0) as u64, false),
+                traf(1, (seconds * 90000.0) as u64 + 9000, true),
             ]
             .concat(),
         );
@@ -1524,7 +1525,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(times, [0.0, 2.0, 4.0, 6.0]);
+        assert_eq!(times, [0.1, 2.1, 4.1, 6.1]);
         // tfdt version 0 (32 bits) and 1 (64 bits, beyond 2^32 ticks).
         let tracks = tracks(&moov()[8..]);
         assert_eq!(tracks[&1], Track { timescale: 90000, handler: *b"vide" });
