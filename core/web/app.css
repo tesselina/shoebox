@@ -273,6 +273,8 @@ body.selecting #sizer { -webkit-user-select: none; user-select: none; }
 .btn.danger { background: var(--bad); color: #fff; }
 .btn.with-icon { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .btn.with-icon svg { width: 18px; height: 18px; flex: none; fill: currentColor; }
+/* The label gives way, not the icon: a long one is cut with the ellipsis of `.btn`. */
+.btn.with-icon > span:not(.ficon) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ficon { display: inline-flex; vertical-align: -.2em; margin-right: .35em; }
 .ficon svg { width: 1.15em; height: 1.15em; fill: currentColor; }
 .btn .ficon, .btn.with-icon .ficon { margin-right: 0; }

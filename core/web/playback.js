@@ -274,7 +274,8 @@ function playConvertedButton(actions, i) {
   var b = el('button', 'btn quiet with-icon play-converted');
   b.innerHTML = CONVERT_ICON;
   b.appendChild(el('span', '', tr('lb.play_converted')));
-  setTip(b, tr('lb.play_converted_hint'));
+  // The name first (the label may be cut), what it does on the next line.
+  setTip(b, tr('lb.play_converted') + '\n' + tr('lb.play_converted_hint'));
   b.onclick = playConvertedNow;
   actions.appendChild(b);
 }
