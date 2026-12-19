@@ -16,6 +16,7 @@
 //! | `bytes` | 1000 | bytes of each `mdat` |
 //! | `video`, `audio` | `hevc`, `aac` | codecs `ffmpeg -i` names (`audio=none`: no sound track) |
 //! | `delay_ms` | 0 | wait before each fragment |
+//! | `first_delay_ms` | 0 | wait before the first fragment |
 //! | `mode` | `normal` | `fail` (an error naming the input, exit 1, no output), `silent` (no output, never ends), `broken` (the header, then a box of size 3, never ends), `fail-late` (exits 1 after two fragments), `hang-probe` (`-i` alone never ends) |
 //! | `vt` | `fail` | `ok`: `h264_videotoolbox` works; otherwise a run asking for it fails before any output |
 //!
@@ -80,6 +81,7 @@ struct Video {
     video: String,
     audio: String,
     delay: Duration,
+    first_delay: Duration,
     mode: String,
     vt_ok: bool,
 }
@@ -97,6 +99,7 @@ fn read_video(path: &str) -> Option<Video> {
         video: "hevc".into(),
         audio: "aac".into(),
         delay: Duration::ZERO,
+        first_delay: Duration::ZERO,
         mode: "normal".into(),
         vt_ok: false,
     };
@@ -109,6 +112,7 @@ fn read_video(path: &str) -> Option<Video> {
             "video" => v.video = val.trim().into(),
             "audio" => v.audio = val.trim().into(),
             "delay_ms" => v.delay = Duration::from_millis(val.trim().parse().ok()?),
+            "first_delay_ms" => v.first_delay = Duration::from_millis(val.trim().parse().ok()?),
             "mode" => v.mode = val.trim().into(),
             "vt" => v.vt_ok = val.trim() == "ok",
             _ => {}
@@ -203,6 +207,7 @@ fn main() {
         write(&[0, 0, 0, 3, b'm', b'o', b'o', b'f']);
         forever();
     }
+    std::thread::sleep(v.first_delay);
     let mut i = 0u64;
     loop {
         let t = i as f64 * v.fragment;

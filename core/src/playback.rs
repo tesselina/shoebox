@@ -426,7 +426,8 @@ impl Assembler {
 
     pub fn push(&mut self, chunk: &[u8], out: &mut Vec<Piece>) -> Result<(), String> {
         let mut boxes = Vec::new();
-        self.splitter.push(chunk, &mut boxes)?;
+        // The boxes before a broken one are handed on, then the error.
+        let split = self.splitter.push(chunk, &mut boxes);
         for b in boxes {
             match &b.kind {
                 b"ftyp" => self.ftyp = Some(b.data),
@@ -460,7 +461,7 @@ impl Assembler {
                 _ => {}
             }
         }
-        Ok(())
+        split
     }
 
     pub fn pending(&self) -> usize {
@@ -1221,24 +1222,25 @@ fn read_output(conv: &Conv, stdout: &mut impl Read, settings: &Settings, counter
             Ok(n) => n,
         };
         got += n;
-        if assembler.push(&chunk[..n], &mut pieces).is_err() {
+        // What came before a broken box is kept (and sent), then it fails.
+        let broken = assembler.push(&chunk[..n], &mut pieces).is_err();
+        if !pieces.is_empty() {
+            let mut inner = conv.lock();
+            if !inner.running() {
+                return got;
+            }
+            for p in pieces.drain(..) {
+                let evicted = inner.buffer.add(p);
+                counters.evicted.fetch_add(evicted as u64, Ordering::SeqCst);
+            }
+            counters.peak_bytes.fetch_max(inner.buffer.bytes() + assembler.pending(), Ordering::SeqCst);
+            drop(inner);
+            conv.notify();
+        }
+        if broken {
             conv.fail(Failure::Broken);
             return got;
         }
-        if pieces.is_empty() {
-            continue;
-        }
-        let mut inner = conv.lock();
-        if !inner.running() {
-            return got;
-        }
-        for p in pieces.drain(..) {
-            let evicted = inner.buffer.add(p);
-            counters.evicted.fetch_add(evicted as u64, Ordering::SeqCst);
-        }
-        counters.peak_bytes.fetch_max(inner.buffer.bytes() + assembler.pending(), Ordering::SeqCst);
-        drop(inner);
-        conv.notify();
     }
 }
 
@@ -1347,12 +1349,13 @@ impl Reply {
                 let inner = self.attached.conv.lock();
                 match inner.run {
                     Run::Failed(Failure::Changed) => return Err(PlayError::Changed),
-                    Run::Failed(_) => return Err(PlayError::Failed),
                     Run::Stopped => {
                         return Err(if *self.closing.borrow() { PlayError::Stopping } else { PlayError::Replaced });
                     }
+                    // A run that failed after its header: what it made is
+                    // sent, then the reply is cut off.
                     _ if inner.buffer.has_init() => return Ok(()),
-                    Run::Done => return Err(PlayError::Failed),
+                    Run::Failed(_) | Run::Done => return Err(PlayError::Failed),
                     Run::Running => {}
                 }
             }
@@ -1557,6 +1560,12 @@ mod tests {
         let moof_only = mp4_box(b"moof", &traf(1, 0, true));
         let no_data = [ftyp, moov(), moof_only.clone(), moof_only].concat();
         assert!(Assembler::new(1 << 20).push(&no_data, &mut Vec::new()).is_err());
+        // What came before a broken box in the same chunk is handed on.
+        let mut out = Vec::new();
+        let head_then_broken = [mp4_box(b"ftyp", b"isom"), moov(), vec![0, 0, 0, 3, b'm', b'o', b'o', b'f']].concat();
+        assert!(Assembler::new(1 << 20).push(&head_then_broken, &mut out).is_err());
+        assert!(matches!(out.as_slice(), [Piece::Init(_)]), "{out:?}");
+        let mut out = Vec::new();
         // An incomplete header is waited for, not refused.
         let mut s = Splitter::new(1 << 20);
         s.push(&[0, 0, 0, 1, b'm', b'd'], &mut out).unwrap();
