@@ -31,6 +31,7 @@ pub mod overview;
 pub mod orientation;
 pub mod people;
 pub mod phash;
+pub mod playback;
 pub mod probe;
 pub mod recognize;
 pub mod report;

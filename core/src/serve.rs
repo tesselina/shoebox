@@ -84,6 +84,7 @@ use crate::media;
 use crate::multi;
 use crate::organize;
 use crate::people;
+use crate::playback;
 use crate::recognize;
 use crate::reveal;
 use crate::volume;
@@ -149,6 +150,9 @@ pub struct Options {
     /// Where the slow-request log goes and how slow is slow; `None` prints
     /// to stderr what takes over a second (`SlowLog::default`).
     pub slow: Option<SlowLog>,
+    /// Converted video playback (`playback.rs`); `None`: the ffmpeg next to
+    /// the program and the default budget.
+    pub playback: Option<playback::Settings>,
 }
 
 /// A running server; dropping it does not stop it, `stop` does.
@@ -218,6 +222,7 @@ pub fn start(opts: &Options, ctrl_c: bool) -> Result<Server> {
         closing: watch::channel(false).0,
         hold: opts.hold.clone(),
         slow: opts.slow.clone().unwrap_or_default(),
+        playback: Arc::new(playback::Playback::new(opts.playback.clone().unwrap_or_default())),
     });
 
     // The first library must be there; the others may be unplugged.
@@ -247,11 +252,12 @@ pub fn start(opts: &Options, ctrl_c: bool) -> Result<Server> {
     }
     let router = hub_router(hub.clone());
     let closing = hub.clone();
+    let playback = hub.shared.playback.clone();
 
     let (tx, rx) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new().name("shoebox-serve".into()).spawn(move || -> Result<()> {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-        rt.block_on(async move {
+        let result_of_serve = rt.block_on(async move {
             let listener = tokio::net::TcpListener::from_std(listener)?;
             let stop = async move {
                 if ctrl_c {
@@ -263,12 +269,17 @@ pub fn start(opts: &Options, ctrl_c: bool) -> Result<Server> {
                     let _ = rx.await;
                 }
                 closing.shared.closing.send_replace(true);
+                // Its streams end on `closing`; ffmpeg goes at once.
+                closing.shared.playback.stop_all();
             };
             axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
                 .with_graceful_shutdown(stop)
                 .await?;
             Ok::<(), anyhow::Error>(())
-        })?;
+        });
+        // ffmpeg is killed and reaped, whatever happened above.
+        playback.shutdown();
+        result_of_serve?;
         // Like a scan, leave a copy of the index after changing it.
         let mut result = Ok(());
         for slot in &hub.slots {
@@ -299,6 +310,8 @@ struct Shared {
     closing: watch::Sender<bool>,
     hold: Option<Arc<Hold>>,
     slow: SlowLog,
+    /// The one buffer of converted video for the whole server (`playback.rs`).
+    playback: Arc<playback::Playback>,
 }
 
 /// One library: open when its drive is there, offline when it is not.
@@ -471,6 +484,7 @@ impl App {
             auth: shared.auth.clone(),
             export: Arc::new(export::Shared::default()),
             hold: shared.hold.clone(),
+            playback: shared.playback.clone(),
         });
         spawn_healer(Arc::downgrade(&app), heal_rx);
         spawn_backups(Arc::downgrade(&app), backup_rx);
@@ -570,6 +584,8 @@ struct App {
     /// The export that is running or ran last (phase 12).
     export: Arc<export::Shared>,
     hold: Option<Arc<Hold>>,
+    /// Converted video playback, one buffer for all libraries (`Shared::playback`).
+    playback: Arc<playback::Playback>,
 }
 
 /// Page cache of the clustering's connection to `recognition.db`, in KiB
@@ -1311,6 +1327,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/files/{id}/poster", post(poster_from_browser))
         .route("/api/files/{id}/view", get(view))
         .route("/api/files/{id}/original", get(original))
+        .route("/api/files/{id}/playback", get(playback_stream))
+        .route("/api/files/{id}/playback/info", get(playback_info))
         .route("/api/files/{id}/reveal", post(reveal_file))
         .route("/api/files/{id}/rotate", post(rotate_file))
         .route("/api/move", post(move_files))
@@ -1468,6 +1486,10 @@ enum ApiError {
     TooManyRequests,
     /// The library's drive is not connected.
     Offline { library: String, reason: String },
+    /// Not now, for the reason given (another video is converted).
+    Unavailable(String),
+    /// This server cannot do it (no ffmpeg).
+    NotImplemented(String),
     /// The browser closed the connection before the request started
     /// (`readers::Abandoned`); nobody reads the answer.
     Gone,
@@ -1502,6 +1524,8 @@ impl IntoResponse for ApiError {
             ApiError::Forbidden(m) => (StatusCode::FORBIDDEN, m.to_string()),
             ApiError::TooManyRequests => (StatusCode::TOO_MANY_REQUESTS, "too many wrong PINs; wait a minute".into()),
             ApiError::Gone => (StatusCode::REQUEST_TIMEOUT, format!("{}", readers::Abandoned)),
+            ApiError::Unavailable(m) => (StatusCode::SERVICE_UNAVAILABLE, m),
+            ApiError::NotImplemented(m) => (StatusCode::NOT_IMPLEMENTED, m),
             ApiError::Offline { library, reason } => {
                 let note = if reason.is_empty() { String::new() } else { format!(" ({reason})") };
                 return (
@@ -2881,6 +2905,9 @@ struct Info {
     /// The library keeps its index next to the program (phase 16): shoebox
     /// changes nothing in it, so the UI hides move, rotate, rename and delete.
     read_only: bool,
+    /// Converted video playback (`playback.rs`): whether this request may
+    /// have it, and the server's counters.
+    playback: playback::Status,
 }
 
 /// Server-sent events: `faces` whenever the faces' state changes (clusters
@@ -2907,6 +2934,8 @@ async fn events(State(app): State<Arc<App>>) -> impl IntoResponse {
 
 async fn info(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> ApiResult<Json<Info>> {
     let reveal = is_local(peer.ip(), host(&headers)).then(reveal::label);
+    // Not cached: the counters are read now.
+    let playback = app.playback.status(reveal.is_some());
     blocking(&app, move |app| {
         let (version, recog_version) = app.versions()?;
         let (data_version, generation) = version;
@@ -2991,6 +3020,7 @@ async fn info(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<Socket
             export: reveal.is_some(),
             read_only: crate::libraries::is_read_only(&app.root),
             reveal,
+            playback,
         }))
     })
     .await
@@ -3700,6 +3730,93 @@ async fn reveal_file(
         Ok(Json(serde_json::json!({ "ok": true, "app": reveal::app_name() })))
     })
     .await
+}
+
+#[derive(Deserialize)]
+struct PlaybackQuery {
+    start: Option<String>,
+}
+
+/// The video behind an id for converted playback: only this computer may ask
+/// (the conversion runs on it), only a video in the index. The path is the
+/// indexed one, never one from the request.
+///
+/// A video in a read-only library (phase 16) plays too: nothing is written,
+/// neither into its folder nor anywhere else, so `libraries::ensure_writable`
+/// is not asked.
+async fn playback_source(
+    app: &Arc<App>,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    id: i64,
+) -> ApiResult<(String, Source, playback::MediaInfo)> {
+    if !is_local(peer.ip(), host(headers)) {
+        return Err(ApiError::Forbidden("only this computer can convert videos"));
+    }
+    if !app.playback.available() {
+        return Err(ApiError::NotImplemented(playback::PlayError::NoFfmpeg.to_string()));
+    }
+    let key = format!("{}/{id}", library_id(&app.name));
+    blocking(app, move |app| {
+        let src = app.source(id)?.filter(|s| s.kind == Kind::Video).ok_or(ApiError::NotFound)?;
+        let info = app.playback.media_info(&key, &src.path, src.size, src.mtime_ns).map_err(play_error)?;
+        Ok((key, src, info))
+    })
+    .await
+}
+
+fn play_error(e: playback::PlayError) -> ApiError {
+    use playback::PlayError as E;
+    let m = e.to_string();
+    match e {
+        E::NoFfmpeg | E::NoEncoder => ApiError::NotImplemented(m),
+        E::Changed | E::Replaced => ApiError::Conflict(m),
+        E::Busy | E::Stopping => ApiError::Unavailable(m),
+        E::Failed => ApiError::Internal(anyhow::anyhow!(m)),
+    }
+}
+
+/// `{duration, video, audio}` of a video, from `ffmpeg -i` (`playback.rs`).
+async fn playback_info(
+    State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<playback::MediaInfo>> {
+    let (_, _, info) = playback_source(&app, peer, &headers, id).await?;
+    Ok(Json(info))
+}
+
+/// The video converted into a fragmented MP4 from `?start=` seconds on
+/// (`playback.rs`), streamed as ffmpeg makes it or from the buffer. `X-Start`
+/// is the time the stream's own timestamps start from, `X-Reused` says it
+/// came from the buffer.
+async fn playback_stream(
+    State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Query(q): Query<PlaybackQuery>,
+) -> ApiResult<Response> {
+    // A broken start is refused before anything is read.
+    let start = playback::parse_start(q.start.as_deref()).map_err(ApiError::BadRequest)?;
+    let (key, src, info) = playback_source(&app, peer, &headers, id).await?;
+    if info.duration.is_some_and(|d| start > d) {
+        return Err(ApiError::BadRequest("start is beyond the end of the video".into()));
+    }
+    let closing = app.closing.clone();
+    let mut reply =
+        app.playback.open(key, src.path, src.size, src.mtime_ns, start, closing).await.map_err(play_error)?;
+    reply.ready().await.map_err(play_error)?;
+    let x_start = HeaderValue::from_str(&reply.start().to_string()).map_err(|e| ApiError::Internal(e.into()))?;
+    let reused = HeaderValue::from_static(if reply.reused() { "1" } else { "0" });
+    let mut res = Body::from_stream(reply.into_stream()).into_response();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert(header::HeaderName::from_static("x-start"), x_start);
+    h.insert(header::HeaderName::from_static("x-reused"), reused);
+    Ok(res)
 }
 
 #[derive(Deserialize)]

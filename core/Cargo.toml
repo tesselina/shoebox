@@ -27,7 +27,7 @@ nom-exif = "3.8.0"
 rust-embed = "8.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
-tokio = { version = "1.53.2", features = ["rt-multi-thread", "net", "signal", "sync", "macros"] }
+tokio = { version = "1.53.2", features = ["rt-multi-thread", "net", "signal", "sync", "macros", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["fs"] }
 unicode-normalization = "0.1.25"
