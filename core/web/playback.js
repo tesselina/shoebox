@@ -208,6 +208,8 @@ function streamFrom(p, t) {
     });
   }).catch(function (e) {
     if (e && e.name === 'AbortError') return;
+    // The SourceBuffer refused what came (full though emptied, or broken data).
+    if (typeof DOMException !== 'undefined' && e instanceof DOMException) { if (live()) playFailed(p, tr('lb.video_unplayable')); return; }
     cutOff();
   });
 }

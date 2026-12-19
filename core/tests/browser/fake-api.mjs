@@ -34,6 +34,9 @@ export const LIB = `/api/lib/${ID}`;
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', png: 'image/png' };
 
+// The fake's converted stream: this many bytes per second of video (fake-media.mjs counts the same).
+export const BYTES_PER_S = 10000;
+
 const fold = (s) => String(s).normalize('NFC').trim().toLowerCase();
 
 export function fakeLibrary() {
@@ -63,6 +66,16 @@ export function fakeLibrary() {
     fileNames: {}, // part of a file name -> photos (`name`)
     hold: null, // paths (relative to LIB) whose answers wait for `release`
     held: [],
+    // Converted video playback (`playback.rs`, `serve.rs: playback_source`): `available` is what
+    // `/api/info` says (ffmpeg and this computer); `local: false` a device that is not this
+    // computer (403 first, as the server checks it first), else no ffmpeg is 501. `info` is
+    // what `playback/info` answers; `status` a status the stream (or, with `infoStatus`, the
+    // info) answers instead; `xStart(start)` the X-Start of a reply (the buffer's start when
+    // served from it); the body has BYTES_PER_S bytes per second of video from X-Start to the
+    // end; `cut`: the next that many streams are broken off with no reply (ffmpeg failed or the
+    // original changed right after the header, so hyper dropped the connection).
+    playback: { available: false, local: true, info: { duration: 100, video: 'hevc', audio: 'aac' }, status: null, infoStatus: null, xStart: (t) => t, cut: 0 },
+    live: null, // { still id: video id }: Live Photos (the video is not in `photos`)
   };
   const face = () => {
     const id = ++faceSeq;
@@ -138,9 +151,9 @@ export function fakeLibrary() {
       pending: lib.pending, cards_left: lib.pending ? Math.max(0, 5 - lib.cards) : 0, wait_ms: lib.pending ? lib.waitMs : 0, pause_ms: lib.pending ? 30000 : 0,
     },
     text: { done: 0, total: 200, lines: lib.textLines }, reveal: 'Open folder', export: true, read_only: false,
-    // Converted video playback (`playback.rs`): the fake has no ffmpeg, so nothing is converted.
+    // Converted video playback (`playback.rs`): `lib.playback.available` (no ffmpeg by default).
     playback: {
-      available: false, conversions: 0, runs: 0, reused: 0, dropped: 0, evicted: 0, refused: 0, fallbacks: 0, peak_bytes: 0,
+      available: lib.playback.available && lib.playback.local !== false, conversions: 0, runs: 0, reused: 0, dropped: 0, evicted: 0, refused: 0, fallbacks: 0, peak_bytes: 0,
       running: false, paused: false, readers: 0, bytes: 0, start: null, end: null, encoder: null,
     },
   });
@@ -226,7 +239,7 @@ export function fakeLibrary() {
       const area = q.get('area') ? q.get('area').split(',').map(Number) : null;
       const inArea = (x) => !area || (x.pos && x.pos[0] >= area[0] && x.pos[0] <= area[2] && x.pos[1] >= area[1] && x.pos[1] <= area[3]);
       const ph = (lib.photos || []).filter((x) => !folder || x.folder === folder).filter(inArea).filter((x) => (q.get('hidden') === '1' ? isHidden(x) : !isHidden(x) || revealed(x)));
-      return { count: ph.length, ids: ph.map((x) => x.id), kinds: ph.map((x) => x.kind || 'j').join(''), days: ph.map((x) => x.day || 20260315), versions: ph.map((x) => x.version).join(''), live: [], tags: [], people: [], groups: [], favs: [], hids: ph.filter(isHidden).map((x) => x.id), est: [] };
+      return { count: ph.length, ids: ph.map((x) => x.id), kinds: ph.map((x) => x.kind || 'j').join(''), days: ph.map((x) => x.day || 20260315), versions: ph.map((x) => x.version).join(''), live: Object.entries(lib.live || {}).filter(([still]) => ph.some((x) => x.id === Number(still))).map(([still, video]) => [Number(still), video]), tags: [], people: [], groups: [], favs: [], hids: ph.filter(isHidden).map((x) => x.id), est: [] };
     },
     '/places': () => [],
     '/geo/points': () => {
@@ -254,11 +267,13 @@ export function fakeLibrary() {
   };
   // The viewer's info panel (`FileInfo`) of a photo with one face of a
   // person's lists on it: a suggestion, or one rejected for them.
+  // `name` of a photo of `lib.photos`, else IMG_<id>.MOV for a video, IMG_<id>.JPG for a photo.
+  const photoName = (id) => { const x = lib.photos.find((y) => y.id === id); return x.name || `IMG_${id}.${x.kind === 'v' ? 'MOV' : 'JPG'}`; };
   const fileInfo = (m) => {
     const id = Number(m[1]);
     if (lib.photos?.some((x) => x.id === id)) {
       return [200, {
-        id, name: `IMG_${id}.JPG`, path: lib.photos.find((x) => x.id === id).path || `IMG_${id}.JPG`, folder_id: 1, kind: 'jpeg', size: 1000, taken: null, taken_offset: null, estimate: null, exif: null,
+        id, name: photoName(id), path: lib.photos.find((x) => x.id === id).path || photoName(id), folder_id: 1, kind: lib.photos.find((x) => x.id === id).kind === 'v' ? 'video' : 'jpeg', size: 1000, taken: null, taken_offset: null, estimate: null, exif: null,
         modified: '2026-01-01T10:00:00', width: 100, height: 100, duration_ms: null, camera: null, tags: lib.photoTags?.[id] || [], missing: false,
         date_source: null, sort_date: null, live: null, linked: [], faces: lib.photoFaces?.[id] || [],
         view_turn: 0, screenshot: false, screenshot_mark: null, text: [],
@@ -420,6 +435,35 @@ export function fakeLibrary() {
     }],
   ];
 
+  // `playback_source`: only this computer (403), only with ffmpeg (501), only a video of the index (404).
+  const playbackRefused = (id) => {
+    if (lib.playback.local === false) return [403, { error: 'only this computer can convert videos' }];
+    if (!lib.playback.available) return [501, { error: 'no ffmpeg next to the program, so this video cannot be converted' }];
+    if (!(lib.photos || []).some((x) => x.id === id && x.kind === 'v') && !Object.values(lib.live || {}).includes(id)) return [404, { error: 'not found' }];
+    return null;
+  };
+  getPattern.push([/^\/files\/(\d+)\/playback\/info$/, (m) => {
+    const no = playbackRefused(Number(m[1]));
+    if (no) return no;
+    if (lib.playback.infoStatus) return [lib.playback.infoStatus, { error: `status ${lib.playback.infoStatus}` }];
+    return [200, { ...lib.playback.info }];
+  }]);
+  // The stream (`playback_stream`): a broken start is 400 before anything else, one beyond the end too.
+  const playbackStream = (route, rel, q) => {
+    const raw = q.get('start');
+    const start = raw == null ? 0 : /^\d+(\.\d+)?$/.test(raw) && raw.length <= 16 ? Number(raw) : NaN;
+    if (Number.isNaN(start)) return json(route, 400, { error: 'start must be a number of seconds' });
+    const no = playbackRefused(Number(rel.split('/')[2]));
+    if (no) return json(route, no[0], no[1]);
+    const d = lib.playback.info.duration;
+    if (d != null && start > d) return json(route, 400, { error: 'start is beyond the end of the video' });
+    if (lib.playback.status) return json(route, lib.playback.status, { error: `status ${lib.playback.status}` });
+    const from = lib.playback.xStart(start);
+    const headers = { 'content-type': 'video/mp4', 'cache-control': 'no-store', 'x-start': String(from), 'x-reused': '0' };
+    if (lib.playback.cut > 0) { lib.playback.cut--; return route.abort('connectionreset'); }
+    return route.fulfill({ status: 200, headers, body: Buffer.alloc(Math.max(0, Math.round(((d ?? from + 10) - from) * BYTES_PER_S))) });
+  };
+
   const json = (route, status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
   // Route everything of ORIGIN to this (`page.route(ORIGIN + '/**', lib.route)`).
@@ -473,6 +517,7 @@ export function fakeLibrary() {
       route.held = true;
       await new Promise((go) => lib.held.push(go));
     }
+    if (req.method() === 'GET' && /^\/files\/\d+\/playback$/.test(rel)) return playbackStream(route, rel, u.searchParams);
     if (req.method() === 'GET') {
       if (get[rel]) return json(route, 200, get[rel](u.searchParams));
       for (const [re, fn] of getPattern) { const m = rel.match(re); if (m) { const [s, b] = fn(m, u.searchParams); return json(route, s, b); } }

@@ -13,7 +13,8 @@
 // server tells the page of each step by its event stream; here the test does,
 // by calling the page's own `loadInfo` (`tell`), as the stream's event does.
 import { browser, check, until, tr, test, finish, requests, noListRequests, clusterRounds, sidebarIs, groupNames, menu, typeName, face, card, single, nameCard } from './faces-common.mjs';
-import { fakeLibrary, ORIGIN, LIB } from './fake-api.mjs';
+import { fakeLibrary, ORIGIN, LIB, BYTES_PER_S } from './fake-api.mjs';
+import { fakeMedia } from './fake-media.mjs';
 import { inflateSync } from 'node:zlib';
 
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 1400 } });
@@ -62,6 +63,8 @@ async function on(hash, setup, run) {
     await p.route(ORIGIN + '/**', lib.route);
     // The map's tiles: none (the page shows its "offline" label, as without internet).
     await p.route('https://tile.openstreetmap.org/**', (r) => r.abort());
+    // The lightbox's video tests: no video is decoded, the test says what the browser does (fake-media.mjs).
+    if (lib.media) await p.addInitScript(fakeMedia, { bytesPerSecond: BYTES_PER_S, ...lib.media });
     if (lib.maps) await p.addInitScript(() => { try { localStorage.setItem('shoebox-maps', '1'); } catch (e) {} });
     await p.clock.install({ time: new Date('2026-06-01T10:00:00') });
     await p.goto(`${ORIGIN}/#${hash}`);
@@ -1749,12 +1752,292 @@ await test('a video the browser cannot play shows a notice, a photo does not', a
   const cells = p.locator('#sizer a.cell');
   await until('the grid', async () => (await cells.count()) === 2);
   await cells.first().click();
+  // The fake has no ffmpeg: the converted stream is refused (501) and the notice says what is missing.
   const note = p.locator('#stage .lb-note');
   await until('the notice', async () => { await p.clock.runFor(100); return (await note.count()) === 1; });
-  check((await note.textContent()) === await tr(p, 'lb.video_unplayable'), `notice: ${await note.textContent()}`);
+  check((await note.textContent()) === await tr(p, 'lb.play_no_ffmpeg'), `notice: ${await note.textContent()}`);
+  check(lib.log.some((e) => e.path === '/files/1/playback/info') && !lib.log.some((e) => e.path === '/files/1/playback'), 'after the error the page asks playback/info and, refused, no stream');
   await p.keyboard.press('ArrowRight');
   await until('the photo', async () => (await p.locator('#stage img').count()) === 1);
   check((await note.count()) === 0, 'the photo still has the notice');
+}));
+
+// ---- the lightbox's videos (playback.js): the original first, converted when it does not play
+
+// Videos `names` (ids 1, 2, ...) and a photo after them, on a server that can convert
+// (`available`), with the browser of fake-media.mjs (`media`: its options).
+const videoLib = (names, media = {}, available = true) => (lib) => {
+  lib.photos = [...names.map((name, k) => ({ id: k + 1, version: `vid0000${k + 1}`, kind: 'v', name })), { id: 99, version: 'pho00099' }];
+  lib.media = media;
+  lib.playback.available = available;
+};
+const mediaLog = (p) => p.evaluate(() => __media.log);
+// The page's requests for the converted stream of file `id` since `from`: the starts asked for.
+const streams = (lib, id, from = 0) => lib.log.slice(from).filter((e) => e.path === `/files/${id}/playback`).map((e) => e.query.get('start'));
+const infos = (lib, id, from = 0) => lib.log.slice(from).filter((e) => e.path === `/files/${id}/playback/info`).length;
+// The video on the stage, and what the fake browser does with it.
+const onVideo = (p, fn, arg) => p.evaluate(([f, a]) => new Function('v', 'a', f)(document.querySelector('#stage video'), a), [fn, arg]);
+const meta = (p, width) => onVideo(p, '__media.meta(v, a)', width);
+const videoState = (p) => onVideo(p, 'return __media.state(v)');
+// The lightbox on the first cell, its video's original (or stream) set.
+async function openFirst(p, lib) {
+  await until('the grid', async () => (await p.locator('#sizer a.cell').count()) > 0);
+  await p.locator('#sizer a.cell').first().click();
+  await settle(p, lib);
+  check(await p.locator('#stage video').count() === 1, 'no video on the stage');
+}
+// Steps on to the next item (a video) and lets it settle.
+async function next(p, lib) { await p.keyboard.press('ArrowRight'); await settle(p, lib); }
+const seconds = (r) => (r.length ? r[r.length - 1][1] : 0);
+
+await test('a video asks for the converted stream only when the browser has no picture or an error for its original, never when it plays', await on('', videoLib(['A.MOV', 'B.MOV', 'C.MOV']), async (p, lib) => {
+  await openFirst(p, lib);
+  check((await mediaLog(p)).some((e) => e.op === 'src' && e.url.endsWith('/files/1/original')), 'the original was not tried first');
+  await meta(p, 1920);
+  await onVideo(p, '__media.playTo(v, 20)');
+  await settle(p, lib);
+  check(!infos(lib, 1) && !streams(lib, 1).length, 'a video that plays asked for the converted stream');
+  // Sound but no picture (HEVC in Chrome): the original is paused at once, the stream from 0 asked for.
+  await next(p, lib);
+  let from = (await mediaLog(p)).length;
+  await meta(p, 0);
+  await settle(p, lib);
+  let log = (await mediaLog(p)).slice(from);
+  check(infos(lib, 2) === 1 && streams(lib, 2).join() === '0.000', `no picture: playback/info ${infos(lib, 2)} times, streams [${streams(lib, 2)}]`);
+  check(log[0].op === 'pause' && log.some((e) => e.op === 'src' && e.url.startsWith('blob:')), `the original was not paused before the stream: ${JSON.stringify(log.slice(0, 3))}`);
+  check((await videoState(p)).mime.includes('mp4a'), 'a video with sound gets a SourceBuffer without audio');
+  // An error (an .avi the browser cannot open).
+  await next(p, lib);
+  await onVideo(p, '__media.fail(v)');
+  await settle(p, lib);
+  check(infos(lib, 3) === 1 && streams(lib, 3).join() === '0.000', `error: playback/info ${infos(lib, 3)} times, streams [${streams(lib, 3)}]`);
+}));
+
+await test('an MPEG transport or program stream is played converted at once, another ending tries the original', await on('', videoLib(['clip.MTS', 'old.mpg', 'x.m2ts', 'film.ts', 'y.mpeg', 'z.MP4']), async (p, lib) => {
+  await openFirst(p, lib);
+  for (let id = 1; id <= 6; id++) {
+    if (id > 1) await next(p, lib);
+    const tried = (await mediaLog(p)).some((e) => e.op === 'src' && e.url.endsWith(`/files/${id}/original`));
+    if (id < 6) check(!tried && streams(lib, id).join() === '0.000', `video ${id}: original tried ${tried}, streams [${streams(lib, id)}]`);
+    else check(tried && !streams(lib, id).length, `an .MP4: original tried ${tried}, streams [${streams(lib, id)}]`);
+  }
+}));
+
+await test('the converted stream: X-Start is the offset, the page reads 30 s ahead, a seek outside the buffer asks again and one inside does not, the end ends the video', await on('', videoLib(['A.MOV']), async (p, lib) => {
+  // The server's buffer starts a little before the start asked for.
+  lib.playback.xStart = (t) => (t ? t - 1.5 : 0);
+  await openFirst(p, lib);
+  await meta(p, 0);
+  await settle(p, lib);
+  let s = await videoState(p);
+  check(seconds(s.ranges) >= 30 && seconds(s.ranges) < 45, `read ahead to ${seconds(s.ranges)} s with the video at 0 (expected 30 s and a chunk)`);
+  // Played on: the reading goes on, 30 s ahead of the new place.
+  await onVideo(p, '__media.playTo(v, 25)');
+  await settle(p, lib);
+  s = await videoState(p);
+  check(seconds(s.ranges) >= 55 && seconds(s.ranges) < 70, `at 25 s read to ${seconds(s.ranges)} s`);
+  const n = streams(lib, 1).length;
+  await onVideo(p, 'v.currentTime = 10');
+  await settle(p, lib);
+  check(streams(lib, 1).length === n, `a seek inside the buffer asked again: [${streams(lib, 1)}]`);
+  const from = (await mediaLog(p)).length;
+  await onVideo(p, 'v.currentTime = 80');
+  await settle(p, lib);
+  check(streams(lib, 1).slice(n).join() === '80.000', `a seek outside the buffer asked for [${streams(lib, 1).slice(n)}], expected 80.000`);
+  const log = (await mediaLog(p)).slice(from);
+  const offset = log.find((e) => e.op === 'offset');
+  check(offset && offset.t === 78.5, `timestampOffset ${offset && offset.t}, expected X-Start 78.5`);
+  check(log.findIndex((e) => e.op === 'abort') < log.findIndex((e) => e.op === 'offset'), 'the parser was not reset before the new offset');
+  s = await videoState(p);
+  check(s.ranges.some((r) => r[0] <= 78.5 + 0.01 && r[1] >= 100 - 0.01), `after the seek: ${JSON.stringify(s.ranges)}`);
+  // 80 + 30 is past the end: everything read, the MediaSource ended, the element ends.
+  check(s.ms === 'ended', `the MediaSource is ${s.ms} after the last byte`);
+  await onVideo(p, '__media.playTo(v, 100)');
+  check(await onVideo(p, 'return v.ended'), 'the video did not end');
+  // A seek back after the end: the ended MediaSource opens again by the offset (abort() would throw).
+  await onVideo(p, 'v.currentTime = 66');
+  await settle(p, lib);
+  check(streams(lib, 1).slice(n + 1).join() === '66.000' && (await videoState(p)).ranges.some((r) => r[0] <= 64.5 + 0.01 && r[1] >= 90), `a seek back after the end, between the buffered parts: [${streams(lib, 1).slice(n + 1)}] ${JSON.stringify((await videoState(p)).ranges)}`);
+}));
+
+await test('a full SourceBuffer drops what was played and goes on', await on('', videoLib(['A.MOV'], { quota: 50 }), async (p, lib) => {
+  await openFirst(p, lib);
+  await meta(p, 0);
+  await settle(p, lib);
+  await onVideo(p, '__media.playTo(v, 30)');
+  await settle(p, lib);
+  const log = await mediaLog(p), s = await videoState(p);
+  check(log.some((e) => e.op === 'quota') && log.some((e) => e.op === 'remove' && e.a === 0 && e.b === 20), `quota: ${JSON.stringify(log.filter((e) => e.op === 'quota' || e.op === 'remove'))}`);
+  check(s.ranges[0][0] >= 20 && seconds(s.ranges) >= 60, `after the quota: ${JSON.stringify(s.ranges)}`);
+  check(!(await p.locator('#stage .lb-note').count()), 'a notice after the quota');
+}));
+
+await test('closing the lightbox or stepping on calls the converted stream off', await on('', videoLib(['A.MOV', 'B.MOV']), async (p, lib) => {
+  const failed = [];
+  p.on('requestfailed', (r) => failed.push(new URL(r.url()).pathname));
+  lib.hold = /\/playback$/;
+  for (const leave of ['Escape', 'ArrowRight']) {
+    await openFirst(p, lib);
+    await meta(p, 0);
+    await until('the stream request', async () => { await p.clock.runFor(100); return lib.held.length === 1; });
+    await p.keyboard.press(leave);
+    await until(`the stream called off by ${leave}`, async () => { await p.clock.runFor(100); return failed.filter((u) => u.endsWith('/files/1/playback')).length === (leave === 'Escape' ? 1 : 2); });
+    lib.release();
+    lib.hold = /\/playback$/;
+    await settle(p, lib);
+    if (leave === 'Escape') check(await p.locator('#lightbox').isHidden(), 'the lightbox is still open');
+  }
+  lib.hold = null;
+}));
+
+await test('a converted stream the server refuses shows what to do: 403, 409, 501, 503, 500', await on('', videoLib(['A.MOV']), async (p, lib) => {
+  const cases = [
+    ['lb.play_local_only', () => { lib.playback.local = false; }],
+    ['lb.play_changed', () => { lib.playback.infoStatus = 409; }],
+    ['lb.play_no_ffmpeg', () => { lib.playback.available = false; }],
+    ['lb.play_busy', () => { lib.playback.status = 503; }],
+    ['lb.play_changed', () => { lib.playback.status = 409; }],
+    ['lb.play_failed', () => { lib.playback.status = 500; }],
+    ['lb.play_failed', () => { lib.playback.infoStatus = 404; }],
+  ];
+  for (const [key, set] of cases) {
+    Object.assign(lib.playback, { available: true, local: true, status: null, infoStatus: null });
+    set();
+    await openFirst(p, lib);
+    await meta(p, 0);
+    await settle(p, lib);
+    const note = p.locator('#stage .lb-note');
+    check(await note.count() === 1 && (await note.textContent()) === await tr(p, key), `${key}: the notice says ${await note.count() ? await note.textContent() : 'nothing'}`);
+    await p.keyboard.press('Escape');
+    await settle(p, lib);
+  }
+}));
+
+await test('a stream broken off is asked for again once, from where the buffer ends; twice in a row is a notice', await on('', videoLib(['A.MOV', 'B.MOV']), async (p, lib) => {
+  lib.playback.cut = 1;
+  await openFirst(p, lib);
+  await meta(p, 0);
+  await settle(p, lib);
+  check(streams(lib, 1).join() === '0.000,0.000' && !(await p.locator('#stage .lb-note').count()), `one cut: streams [${streams(lib, 1)}]`);
+  check(seconds((await videoState(p)).ranges) >= 30, 'after one cut nothing plays');
+  lib.playback.cut = 2;
+  await next(p, lib);
+  await meta(p, 0);
+  await settle(p, lib);
+  check(streams(lib, 2).join() === '0.000,0.000', `two cuts: streams [${streams(lib, 2)}]`);
+  check((await p.locator('#stage .lb-note').textContent()) === await tr(p, 'lb.play_failed'), 'no notice after two cuts');
+}));
+
+await test('without MediaSource a video that does not play has the notice and asks for nothing', await on('', videoLib(['A.MOV', 'b.mts'], { noMse: true }), async (p, lib) => {
+  await openFirst(p, lib);
+  await meta(p, 0);
+  await settle(p, lib);
+  check((await p.locator('#stage .lb-note').textContent()) === await tr(p, 'lb.video_unplayable'), 'no notice without MSE');
+  await next(p, lib);
+  check((await p.locator('#stage .lb-note').textContent()) === await tr(p, 'lb.video_unplayable'), 'no notice for an .mts without MSE');
+  check(!lib.log.some((e) => /playback/.test(e.path)), 'asked for playback without MSE');
+}));
+
+await test('a silent original (no audio decoded after a second) is played converted, only where the browser counts audio', await on('', videoLib(['A.MOV', 'B.MOV', 'C.MOV'], { counters: true }), async (p, lib) => {
+  await openFirst(p, lib);
+  // Picture, sound decoded: nothing.
+  await meta(p, 1920);
+  await onVideo(p, '__media.hear(v, 4096); __media.playTo(v, 0.5); __media.playTo(v, 1.2); __media.playTo(v, 3)');
+  await settle(p, lib);
+  check(!infos(lib, 1) && !streams(lib, 1).length, 'a video with sound was converted');
+  // Picture, no audio bytes: the file has sound (playback/info), so converted from where it is.
+  await next(p, lib);
+  await meta(p, 1920);
+  await onVideo(p, '__media.playTo(v, 0.5)');
+  await settle(p, lib);
+  check(!infos(lib, 2), 'the sound was checked before a second');
+  await onVideo(p, '__media.playTo(v, 1.2)');
+  await settle(p, lib);
+  check(infos(lib, 2) === 1 && streams(lib, 2).join() === '1.200', `silent: playback/info ${infos(lib, 2)}, streams [${streams(lib, 2)}]`);
+  // No sound track at all: no bytes either, but nothing to convert for.
+  lib.playback.info = { ...lib.playback.info, audio: null };
+  await next(p, lib);
+  await meta(p, 1920);
+  await onVideo(p, '__media.playTo(v, 1.2); __media.playTo(v, 2)');
+  await settle(p, lib);
+  check(infos(lib, 3) === 1 && !streams(lib, 3).length, `no sound track: playback/info ${infos(lib, 3)}, streams [${streams(lib, 3)}]`);
+}));
+
+await test('without the audio counter (Safari, Firefox) and without a server that converts, a silent video stays as it is', await on('', videoLib(['A.MOV'], { counters: false }), async (p, lib) => {
+  await openFirst(p, lib);
+  check(!(await onVideo(p, "return 'webkitAudioDecodedByteCount' in v")), 'the fake browser has the counter');
+  await meta(p, 1920);
+  await onVideo(p, '__media.playTo(v, 1.2); __media.playTo(v, 5)');
+  await settle(p, lib);
+  check(!infos(lib, 1) && !streams(lib, 1).length, 'converted without the counter');
+}));
+
+await test('the silent check asks nothing when the server cannot convert', await on('', videoLib(['A.MOV'], { counters: true }, false), async (p, lib) => {
+  await openFirst(p, lib);
+  await meta(p, 1920);
+  await onVideo(p, '__media.playTo(v, 1.2); __media.playTo(v, 5)');
+  await settle(p, lib);
+  check(!infos(lib, 1) && !streams(lib, 1).length, 'the silent check asked a server that cannot convert');
+}));
+
+await test('"Play converted" is in the info panel only when the server can convert, and converts the playing original from where it is', await on('', videoLib(['A.MOV'], {}, false), async (p, lib) => {
+  await openFirst(p, lib);
+  await meta(p, 1920);
+  await p.locator('#lb-info').click();
+  await settle(p, lib);
+  check(!(await p.locator('#lb-panel .play-converted').count()), 'the button without a server that converts');
+  lib.playback.available = true;
+  await p.evaluate(() => loadInfo());
+  await settle(p, lib);
+  await p.evaluate(() => renderPanel());
+  const button = p.locator('#lb-panel .play-converted');
+  check(await button.count() === 1 && (await button.textContent()) === await tr(p, 'lb.play_converted'), 'no button with a server that converts');
+  await onVideo(p, '__media.playTo(v, 7.5)');
+  await button.click();
+  await settle(p, lib);
+  check(streams(lib, 1).join() === '7.500', `Play converted asked for [${streams(lib, 1)}]`);
+  // On a photo: no button.
+  await next(p, lib);
+  await p.evaluate(() => renderPanel());
+  check(!(await p.locator('#lb-panel .play-converted').count()), 'the button on a photo');
+}));
+
+await test('a Live Photo\'s motion falls back the same way and returns to the still when the converted stream ends', await on('', (lib) => {
+  lib.photos = [{ id: 5, version: 'liv00005' }, { id: 6, version: 'liv00006' }];
+  lib.live = { 5: 50, 6: 60 };
+  lib.media = {};
+  lib.playback.available = true;
+  lib.playback.info = { duration: 3, video: 'hevc', audio: 'aac' };
+}, async (p, lib) => {
+  await until('the grid', async () => (await p.locator('#sizer a.cell').count()) === 2);
+  await p.locator('#sizer a.cell').first().click();
+  await settle(p, lib);
+  // Plays as it is: nothing converted, back to the still at the end.
+  await p.locator('#lb-live').click();
+  await settle(p, lib);
+  check((await mediaLog(p)).some((e) => e.op === 'src' && e.url.endsWith('/files/50/original')), 'the motion\'s original was not tried');
+  await meta(p, 1440);
+  await onVideo(p, 'v.dispatchEvent(new Event("ended"))');
+  await settle(p, lib);
+  check(!lib.log.some((e) => /playback/.test(e.path)) && !(await p.locator('#stage video').count()) && await p.locator('#stage img').isVisible(), 'a motion that plays');
+  // No picture: converted, and its end (endOfStream) brings the still back.
+  await next(p, lib);
+  await p.locator('#lb-live').click();
+  await settle(p, lib);
+  await meta(p, 0);
+  await settle(p, lib);
+  check(streams(lib, 60).join() === '0.000' && (await videoState(p)).ms === 'ended', `the motion: streams [${streams(lib, 60)}], ${(await videoState(p)).ms}`);
+  check(await p.locator('#stage img').isHidden(), 'the still shows while the motion plays');
+  await onVideo(p, '__media.playTo(v, 3)');
+  await settle(p, lib);
+  check(!(await p.locator('#stage video').count()) && await p.locator('#stage img').isVisible(), 'the end of the converted motion did not return to the still');
+  // Refused: the still comes back, with the notice.
+  lib.playback.status = 503;
+  await p.locator('#lb-live').click();
+  await settle(p, lib);
+  await meta(p, 0);
+  await settle(p, lib);
+  check(!(await p.locator('#stage video').count()) && await p.locator('#stage img').isVisible() && (await p.locator('#stage .lb-note').textContent()) === await tr(p, 'lb.play_busy'), 'a refused motion');
 }));
 
 await test('the Export button next to a tag chip is not offered while the list is empty', await on('tag=1', (lib) => {
