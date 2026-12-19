@@ -166,11 +166,8 @@ the README and decisions.md still holds for the archive.
   source named there (`scripts/third-party-licenses.py` and its check know
   about it). The guide names the download and the source. Not legal advice;
   look at it again before giving shoebox to others (open.md, section 6).
-- macOS: BtbN has no Mac build; evermeet.cx works on an Intel Mac (see
-  "Decided"), Apple Silicon and the download's URL and checksum are still to
-  be verified. A file fetched by the program itself should
-  carry no quarantine mark; verify on a real Mac, and that the build runs on
-  Apple Silicon (Rosetta) or choose an arm64 one.
+- macOS: BtbN has no Mac build; the source is evermeet.cx (see "Decided").
+  A file fetched by the program itself (curl) carries no quarantine mark.
 
 ## Rules to add to CLAUDE.md when built
 
@@ -226,17 +223,17 @@ index; the original is never replaced.
 ## To build, in this order
 
 0. **Spike** (done in Chromium on Linux, on branch
-   `claude/video-playback-spike`, not in main; results below). MSE is enough,
+   `claude/video-playback-spike`, not in main, kept until build step 3 is merged;
+   results below). MSE is enough,
    option C (segments) is not needed. Left for people with the machines: the
-   Firefox, Apple Silicon, the evermeet download's URL and checksum, Windows;
+   Firefox, Apple Silicon (accepted risk, see "Decided"), Windows;
    the Intel Mac is done ("Mac (Intel)" below).
 1. The ffmpeg add-on installer (`install-ffmpeg.sh` / `.ps1` next to the
    recognizer's, list of URLs and checksums, called from the start file only,
    no button in the Control Panel), the licence entry, a test that the
    checksums in the list and in the installer agree (like
-   `core/tests/recognize.rs`). **macOS waits for the evermeet.cx URL and
-   checksum to be verified** (and Apple Silicon); Linux and Windows can be
-   built first from BtbN.
+   `core/tests/recognize.rs`). The macOS URL and hash are fixed here, from a
+   machine with network access to evermeet.cx; Linux and Windows from BtbN.
 2. `playback.rs`: the buffer, the ffmpeg run under the guard, `playback` and
    `playback/info`; Rust tests.
 3. Lightbox: the error fallback, MSE player, notice, button; texts in
@@ -255,10 +252,20 @@ index; the original is never replaced.
   per system in one list. BtbN `*-gpl` for Linux (x64, arm64) and Windows
   (x64, arm64), checked in the spike (libx264, runs). **macOS: evermeet.cx**
   works on an Intel Mac (libx264 and VideoToolbox present, no quarantine mark,
-  no Gatekeeper prompt). Apple Silicon is unverified (the x86_64 binary should
-  run under Rosetta; not tested). The URL, version naming and checksum of the
-  evermeet download are still to be verified from a machine with network
-  access. The list is **updated with every release**:
+  no Gatekeeper prompt). It is pinned per release as **one version-pinned
+  URL** (a release build if evermeet offers one, otherwise a dated snapshot
+  file name) plus a **SHA-256 that the maintainer computes when updating the
+  list**; a checksum published by evermeet is not required (HTTPS plus our own
+  pinned hash). The user's ffmpeg is the snapshot
+  `N-127085-g0eb6a369c69-tessus` of 1 Oct 2026, probably fetched with curl (a
+  curl download has no quarantine mark, which is what the installer does). The
+  exact URL and hash are fixed when the installer (build step 1) is built, by
+  the task that has network access to evermeet.cx. **Apple Silicon**: no arm64
+  build was verified; the x86_64 build should run under Rosetta, unverified.
+  Since ffmpeg stays optional (without it the notice stays) the risk is
+  accepted; test when an M-Mac is available. Linux and Windows: decided at
+  installer time; BtbN is the one verified (linux64 and win64 GPL builds with
+  libx264, `checksums.sha256` per release). The list is **updated with every release**:
   BtbN keeps only the last 14 daily builds and the last of each month for 24
   months, so each release pins a current dated tag
   (`autobuild-YYYY-MM-DD-HH-MM`, never `latest`). An **old release is
@@ -285,7 +292,10 @@ index; the original is never replaced.
 ## Spike results
 
 October 2026. The code and the raw numbers are on branch
-`claude/video-playback-spike` (PR 194), **not in main**. **Result: MSE is enough,
+`claude/video-playback-spike` (PR 194), **not in main**: the spike code stays
+on that branch until the lightbox step (build step 3) is merged, because
+`spike/video-playback/page.html` is the reference for the MSE player; then the
+branch is deleted. PR 194 is closed without merging. **Result: MSE is enough,
 segments (option C) are not needed**: a seek outside the buffer costs a restart
 of ffmpeg plus decoding from the source's keyframe, and segments made on demand
 would probably pay the same (reasoning, not measured). The changes the spike
