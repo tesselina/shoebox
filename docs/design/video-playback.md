@@ -201,9 +201,15 @@ index; the original is never replaced.
    - A seek outside the buffer cuts the old reply off (an error, not an end)
      and reaps the old ffmpeg before the new one starts.
    - **VideoToolbox on the macOS CI runner** made a keyframe, so a fragment,
-     every 0.4 s (12 frames), the 2 s marks among them: it plays, with more
-     boxes. Whether to cap it with `-g` is to be tried on a real Mac (step 3).
-     libx264 also adds one at a scene cut.
+     every 0.4 s (12 frames), the 2 s marks among them. `-g 60` next to the
+     forced keyframes caps it: on the runner a fragment every 2 s, checked by
+     the real-ffmpeg test on macOS. libx264 also adds one at a scene cut.
+   - **VideoToolbox only for H.264 or HEVC of at least 720 lines** (codec and
+     size from `ffmpeg -i`); MJPEG, H.263, MPEG-1/2/4, small or unknown videos
+     go straight to libx264 (`Plan::for_video`). The fall-back after an early
+     failure stays.
+   - **`HEAD` on the stream is 405**: axum answers it with the `GET` handler
+     and drops the body, which would start a conversion for nothing.
 3. Lightbox: the error fallback, MSE player, notice, button; texts in
    `en.json` and `de.json`; mocked tests; the common classes only (frontend
    skill).

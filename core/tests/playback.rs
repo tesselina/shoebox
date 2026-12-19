@@ -835,8 +835,16 @@ fn listing(dir: &Path, depth: usize, skip: &dyn Fn(&Path) -> bool) -> Listing {
 /// What a run may not change: the temp folder (other tests' libraries
 /// aside), the program's folders, the working folder, the library with its index.
 fn places(lib: &Library, ffmpeg: &Path) -> Vec<Listing> {
-    // Other tests' folders (they run at the same time); a file is never skipped.
-    let other_tests = |p: &Path| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("shoebox-"));
+    // Other tests' folders (they run at the same time) and the folders macOS's
+    // own services make there meanwhile (`com.apple.Maps.mapssyncd`); a file
+    // is never skipped.
+    let other_tests = |p: &Path| {
+        p.is_dir()
+            && p.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy();
+                n.starts_with("shoebox-") || (cfg!(target_os = "macos") && n.starts_with("com.apple."))
+            })
+    };
     let exe_dir = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
     vec![
         // Only which names are there: other programs write their own files
