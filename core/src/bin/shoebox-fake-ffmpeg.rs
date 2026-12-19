@@ -80,6 +80,7 @@ struct Video {
     bytes: usize,
     video: String,
     audio: String,
+    size: String,
     delay: Duration,
     first_delay: Duration,
     mode: String,
@@ -98,6 +99,7 @@ fn read_video(path: &str) -> Option<Video> {
         bytes: 1000,
         video: "hevc".into(),
         audio: "aac".into(),
+        size: "1920x1080".into(),
         delay: Duration::ZERO,
         first_delay: Duration::ZERO,
         mode: "normal".into(),
@@ -111,6 +113,7 @@ fn read_video(path: &str) -> Option<Video> {
             "bytes" => v.bytes = val.trim().parse().ok()?,
             "video" => v.video = val.trim().into(),
             "audio" => v.audio = val.trim().into(),
+            "size" => v.size = val.trim().into(),
             "delay_ms" => v.delay = Duration::from_millis(val.trim().parse().ok()?),
             "first_delay_ms" => v.first_delay = Duration::from_millis(val.trim().parse().ok()?),
             "mode" => v.mode = val.trim().into(),
@@ -165,7 +168,7 @@ fn main() {
         let d = v.duration;
         eprintln!("Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '{src}':");
         eprintln!("  Duration: {:02}:{:02}:{:05.2}, start: 0.000000, bitrate: 1000 kb/s", (d / 3600.0) as u64, ((d % 3600.0) / 60.0) as u64, d % 60.0);
-        eprintln!("  Stream #0:0[0x1](und): Video: {} (Main), yuv420p(tv), 1920x1080, 25 fps", v.video);
+        eprintln!("  Stream #0:0[0x1](und): Video: {} (Main) (tag / 0x31637668), yuv420p(tv), {}, 25 fps", v.video, v.size);
         if v.audio != "none" {
             eprintln!("  Stream #0:1[0x2](und): Audio: {} (LC), 48000 Hz, stereo, fltp", v.audio);
         }

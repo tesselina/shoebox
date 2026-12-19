@@ -740,8 +740,36 @@ fn info_says_duration_and_codecs() {
 }
 
 #[test]
+fn a_head_request_starts_no_conversion() {
+    let lib = library("pb-head", &[("a.mov", "duration=10")]);
+    let server = serve_with(&lib, None, fake());
+    let addr = server.addr;
+    let a = id_of(&lib, "a.mov");
+    for path in [format!("/api/files/{a}/playback"), format!("/api/files/{a}/playback?start=4")] {
+        let r = request(addr, "HEAD", &path, &[], b"");
+        assert_eq!(r.status, 405, "{path}");
+        assert_eq!(r.header("allow"), Some("GET"));
+    }
+    let s = info(addr);
+    assert_eq!((s["conversions"].as_u64(), s["runs"].as_u64(), s["running"].as_bool()), (Some(0), Some(0), Some(false)));
+    // GET still converts.
+    let (body, complete) = open(addr, &format!("/api/files/{a}/playback"), &[]).finish();
+    assert!(complete && !body.is_empty());
+    assert_eq!(info(addr)["conversions"], 1);
+    server.stop().unwrap();
+}
+
+#[test]
 fn videotoolbox_falls_back_to_libx264() {
-    let lib = library("pb-vt", &[("fails.mov", "duration=6"), ("works.mov", "duration=6\nvt=ok")]);
+    let lib = library(
+        "pb-vt",
+        &[
+            ("fails.mov", "duration=6"),
+            ("works.mov", "duration=6\nvt=ok"),
+            ("old.avi", "duration=6\nvt=ok\nvideo=mjpeg\nsize=320x240"),
+            ("small.mov", "duration=6\nvt=ok\nvideo=hevc\nsize=854x480"),
+        ],
+    );
     let dir = tool_dir(&lib, "vt");
     let server = serve_with(&lib, None, Settings { videotoolbox: true, ..settings(Some(dir.join(exe("ffmpeg-vt")))) });
     let addr = server.addr;
@@ -764,6 +792,18 @@ fn videotoolbox_falls_back_to_libx264() {
     assert_eq!(times(&body), [0.0, 2.0]);
     let s = info(addr);
     assert_eq!((s["runs"].as_u64(), s["fallbacks"].as_u64(), s["encoder"].as_str()), (Some(3), Some(1), Some("h264_videotoolbox")));
+
+    // An old or small video goes straight to libx264, though VideoToolbox
+    // would work: one run, no fall-back.
+    for name in ["old.avi", "small.mov"] {
+        let (body, complete) = open(addr, &format!("/api/files/{}/playback", id_of(&lib, name)), &[]).finish();
+        assert!(complete, "{name}");
+        let args = echo(&body).1;
+        assert_eq!(arg_after(&args, "-c:v"), Some("libx264"), "{name}");
+        assert!(!args.iter().any(|a| a.contains("videotoolbox")), "{name}: {args:?}");
+    }
+    let s = info(addr);
+    assert_eq!((s["runs"].as_u64(), s["fallbacks"].as_u64(), s["encoder"].as_str()), (Some(5), Some(1), Some("libx264")));
     server.stop().unwrap();
 
     // Not on this system (the setting off): libx264 only, VideoToolbox never asked.
@@ -903,9 +943,14 @@ fn the_real_ffmpeg_makes_a_stream_from_the_start_asked_for() {
     assert!(k[2..].chunks(2).all(|p| p == ["moof", "mdat"]), "{k:?}");
     let t = times(&body);
     // A keyframe at least every 2 s (`-force_key_frames`), so a fragment
-    // begins at each 2 s mark. The encoder may add more: VideoToolbox on the
-    // macOS runners makes one every 0.4 s, libx264 one at a scene cut.
+    // begins at each 2 s mark. libx264 may add one at a scene cut.
     let encoder = info(addr)["encoder"].clone();
+    if cfg!(target_os = "macos") {
+        // A 720p H.264 video suits VideoToolbox; with `-g 60` it makes no
+        // keyframes between the marks (without, one every 0.4 s).
+        assert_eq!(encoder, "h264_videotoolbox", "{t:?}");
+        assert!(t.windows(2).all(|w| w[1] - w[0] > 1.5), "{encoder}: {t:?}");
+    }
     assert!(t.len() >= 6 && t[0] == 0.0, "{encoder}: {t:?}");
     assert!(t.windows(2).all(|w| w[1] - w[0] < 2.1), "{encoder}: {t:?}");
     for mark in [2.0, 4.0, 6.0, 8.0, 10.0] {

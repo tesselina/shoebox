@@ -1333,7 +1333,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/files/{id}/poster", post(poster_from_browser))
         .route("/api/files/{id}/view", get(view))
         .route("/api/files/{id}/original", get(original))
-        .route("/api/files/{id}/playback", get(playback_stream))
+        .route("/api/files/{id}/playback", get(playback_stream).head(playback_head))
         .route("/api/files/{id}/playback/info", get(playback_info))
         .route("/api/files/{id}/reveal", post(reveal_file))
         .route("/api/files/{id}/rotate", post(rotate_file))
@@ -3811,8 +3811,8 @@ async fn playback_stream(
         return Err(ApiError::BadRequest("start is beyond the end of the video".into()));
     }
     let closing = app.closing.clone();
-    let mut reply =
-        app.playback.open(key, src.path, src.size, src.mtime_ns, start, closing).await.map_err(play_error)?;
+    let video = playback::Video { key, path: src.path, size: src.size, mtime_ns: src.mtime_ns };
+    let mut reply = app.playback.open(video, start, &info, closing).await.map_err(play_error)?;
     reply.ready().await.map_err(play_error)?;
     let x_start = HeaderValue::from_str(&reply.start().to_string()).map_err(|e| ApiError::Internal(e.into()))?;
     let reused = HeaderValue::from_static(if reply.reused() { "1" } else { "0" });
@@ -3823,6 +3823,12 @@ async fn playback_stream(
     h.insert(header::HeaderName::from_static("x-start"), x_start);
     h.insert(header::HeaderName::from_static("x-reused"), reused);
     Ok(res)
+}
+
+/// `HEAD` of the stream: axum would answer it with the `GET` handler and drop
+/// the body, so a conversion would start for nothing. 405 instead.
+async fn playback_head() -> Response {
+    (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "GET")]).into_response()
 }
 
 #[derive(Deserialize)]

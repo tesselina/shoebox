@@ -135,6 +135,27 @@ pub fn choose(encoders: Option<&str>, hwaccels: Option<&str>, videotoolbox: bool
     }
 }
 
+/// VideoToolbox only for what it was made for: H.264 or HEVC of at least
+/// 720 lines (a phone or camera video of today). Old and small videos
+/// (MJPEG, H.263, MPEG-1/2/4, 640x480 and below, an unknown codec) go
+/// straight to libx264, which is fast enough for them and decodes them all.
+pub fn suits_videotoolbox(info: &MediaInfo) -> bool {
+    matches!(info.video.as_deref(), Some("h264" | "hevc")) && info.height.is_some_and(|h| h >= 720)
+}
+
+impl Plan {
+    /// The plan for one video: VideoToolbox only when the video suits it
+    /// (`suits_videotoolbox`) or when it is the only encoder there is.
+    pub fn for_video(self, info: &MediaInfo) -> Plan {
+        match (self.first, self.fallback) {
+            (Encoder::VideoToolbox { .. }, Some(software)) if !suits_videotoolbox(info) => {
+                Plan { first: software, fallback: None }
+            }
+            _ => self,
+        }
+    }
+}
+
 /// A video encoder in `ffmpeg -encoders` (` V....D libx264  libx264 H.264 …`).
 fn lists_encoder(listing: &str, name: &str) -> bool {
     listing.lines().any(|l| {
@@ -166,7 +187,11 @@ pub fn args(src: &Path, start: f64, encoder: Encoder) -> Vec<OsString> {
     a.extend(["-map", "0:v:0", "-map", "0:a:0?", "-vf", &vf].map(OsString::from));
     match encoder {
         Encoder::Libx264 => a.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"].map(OsString::from)),
-        Encoder::VideoToolbox { .. } => a.extend(["-c:v", "h264_videotoolbox", "-b:v", "6M"].map(OsString::from)),
+        // `-g 60` next to the forced keyframes: without it VideoToolbox
+        // makes a keyframe every 0.4 s, so every fragment is that short.
+        Encoder::VideoToolbox { .. } => {
+            a.extend(["-c:v", "h264_videotoolbox", "-b:v", "6M", "-g", "60"].map(OsString::from))
+        }
     }
     a.extend(
         [
@@ -215,6 +240,15 @@ pub fn parse_start(raw: Option<&str>) -> Result<f64, String> {
 
 // ---------------------------------------------------------------- what `ffmpeg -i` says
 
+/// The video to convert, as the index has it.
+pub struct Video {
+    /// Library and file id: the same key is the same video.
+    pub key: String,
+    pub path: PathBuf,
+    pub size: u64,
+    pub mtime_ns: i64,
+}
+
 /// What the page needs to know before it plays the converted stream.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MediaInfo {
@@ -224,6 +258,12 @@ pub struct MediaInfo {
     pub video: Option<String>,
     /// The codec of the first audio stream (`aac`, `ac3`, …).
     pub audio: Option<String>,
+    /// The size of the first video stream (`1920x1080`), for the choice of
+    /// encoder only; not in the reply.
+    #[serde(skip)]
+    pub width: Option<u32>,
+    #[serde(skip)]
+    pub height: Option<u32>,
 }
 
 /// Read `ffmpeg -i`'s stderr (no ffprobe: one program is enough).
@@ -239,14 +279,37 @@ pub fn parse_probe(stderr: &str) -> MediaInfo {
         let v = h.parse::<f64>().ok()? * 3600.0 + m.parse::<f64>().ok()? * 60.0 + s.parse::<f64>().ok()?;
         v.is_finite().then_some(v)
     });
-    let codec = |kind: &str| {
+    let stream = |kind: &str| {
         stderr.lines().filter(|l| l.trim_start().starts_with("Stream #0:") && !l.contains("(attached pic)")).find_map(|l| {
             let rest = &l[l.find(&format!(": {kind}: "))? + kind.len() + 4..];
-            let name = rest.split([' ', ',']).next()?.trim();
-            (!name.is_empty()).then(|| name.to_string())
+            Some(rest)
         })
     };
-    MediaInfo { duration, video: codec("Video"), audio: codec("Audio") }
+    let codec = |kind: &str| {
+        let name = stream(kind)?.split([' ', ',']).next()?.trim();
+        (!name.is_empty()).then(|| name.to_string())
+    };
+    // `h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709), 1920x1080 [SAR 1:1 DAR 16:9], …`:
+    // the first comma-separated part whose first word is digits, `x`, digits
+    // (the tag `0x31637661` is never a part's first word).
+    let size = stream("Video").and_then(|rest| {
+        rest.split(',').find_map(|part| {
+            let word = part.trim().split(' ').next()?;
+            let (w, h) = word.split_once('x')?;
+            let ok = |d: &str| !d.is_empty() && d.len() <= 5 && d.bytes().all(|b| b.is_ascii_digit());
+            if !(ok(w) && ok(h)) {
+                return None;
+            }
+            Some((w.parse().ok()?, h.parse().ok()?))
+        })
+    });
+    MediaInfo {
+        duration,
+        video: codec("Video"),
+        audio: codec("Audio"),
+        width: size.map(|(w, _)| w),
+        height: size.map(|(_, h)| h),
+    }
 }
 
 // ---------------------------------------------------------------- MP4 boxes
@@ -959,22 +1022,21 @@ impl Playback {
         Ok(info)
     }
 
-    /// A stream of `path` (the video `key`, as the index has it: `size`,
-    /// `mtime_ns`) from `start` seconds: from the buffer when it holds that
+    /// A stream of `video` from `start` seconds (`info` from `media_info`
+    /// picks the encoder): from the buffer when it holds that
     /// start, else from a new conversion. The reply ends when `closing` is set.
     pub async fn open(
         &self,
-        key: String,
-        path: PathBuf,
-        size: u64,
-        mtime_ns: i64,
+        video: Video,
         start: f64,
+        info: &MediaInfo,
         closing: watch::Receiver<bool>,
     ) -> Result<Reply, PlayError> {
+        let Video { key, path, size, mtime_ns } = video;
         let ffmpeg = self.settings.ffmpeg.clone().ok_or(PlayError::NoFfmpeg)?;
         let _turn = self.turn.lock().await;
         // Blocking, but short: two listings once per server, one `stat`.
-        let plan = tokio::task::block_in_place(|| self.plan(&ffmpeg)).ok_or(PlayError::NoEncoder)?;
+        let plan = tokio::task::block_in_place(|| self.plan(&ffmpeg)).ok_or(PlayError::NoEncoder)?.for_video(info);
         let before = tokio::task::block_in_place(|| fingerprint::stamp(&path)).map_err(|_| PlayError::Changed)?;
         // `read_unchanged`'s first half: the file is what the index says.
         if before.size != size || before.mtime_ns != mtime_ns as i128 {
@@ -1596,7 +1658,7 @@ mod tests {
         assert_eq!(a(3.0, Encoder::Libx264)[6], "3");
         let vt = a(4.0, Encoder::VideoToolbox { hwaccel: true }).join(" ");
         assert!(vt.contains("-hwaccel videotoolbox -ss 4 -i "), "{vt}");
-        assert!(vt.contains("-c:v h264_videotoolbox -b:v 6M -pix_fmt"), "{vt}");
+        assert!(vt.contains("-c:v h264_videotoolbox -b:v 6M -g 60 -pix_fmt"), "{vt}");
         assert!(!vt.contains("libx264"));
         let vt = a(0.0, Encoder::VideoToolbox { hwaccel: false }).join(" ");
         assert!(!vt.contains("-hwaccel") && vt.contains("h264_videotoolbox"));
@@ -1622,16 +1684,24 @@ mod tests {
             At least one output file must be specified\n";
         assert_eq!(
             parse_probe(text),
-            MediaInfo { duration: Some(62.5), video: Some("hevc".into()), audio: Some("aac".into()) }
+            MediaInfo { duration: Some(62.5), video: Some("hevc".into()), audio: Some("aac".into()), width: Some(1920), height: Some(1080) }
         );
         let mts = "Input #0, mpegts, from 'x.mts':\n  Duration: 01:00:00.04, start: 1.428000, bitrate: 1 kb/s\n  \
             Stream #0:0[0x1011]: Video: mpeg2video (Main) ([2][0][0][0] / 0x0002), yuv420p(tv, top first), 1920x1080 [SAR 1:1 DAR 16:9]\n  \
             Stream #0:1[0x1100]: Audio: ac3 ([129][0][0][0] / 0x0081), 48000 Hz, stereo, fltp, 256 kb/s\n";
-        assert_eq!(parse_probe(mts), MediaInfo { duration: Some(3600.04), video: Some("mpeg2video".into()), audio: Some("ac3".into()) });
+        assert_eq!(parse_probe(mts), MediaInfo { duration: Some(3600.04), video: Some("mpeg2video".into()), audio: Some("ac3".into()), width: Some(1920), height: Some(1080) });
         // Cover art is no video; no duration, no streams.
         let art = "  Duration: N/A, bitrate: N/A\n    Stream #0:1: Video: mjpeg (Baseline), yuvj420p, 600x600, 90k tbr (attached pic)\n";
-        assert_eq!(parse_probe(art), MediaInfo { duration: None, video: None, audio: None });
-        assert_eq!(parse_probe("garbage"), MediaInfo { duration: None, video: None, audio: None });
+        let none = MediaInfo { duration: None, video: None, audio: None, width: None, height: None };
+        assert_eq!(parse_probe(art), none);
+        assert_eq!(parse_probe("garbage"), none);
+        // The size is the WxH part, not the codec tag, wherever it sits.
+        let old = "  Duration: 00:00:10.00\n  Stream #0:0: Video: mjpeg (MJPG / 0x47504A4D), yuvj422p(pc, bt470bg/unknown/unknown), 320x240, 15 fps\n";
+        assert_eq!((parse_probe(old).width, parse_probe(old).height), (Some(320), Some(240)));
+        let portrait = "  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1080x1920 [SAR 1:1 DAR 9:16], 30 fps\n";
+        assert_eq!((parse_probe(portrait).width, parse_probe(portrait).height), (Some(1080), Some(1920)));
+        // The reply leaves the size out.
+        assert_eq!(serde_json::to_value(parse_probe(text)).unwrap(), serde_json::json!({"duration": 62.5, "video": "hevc", "audio": "aac"}));
     }
 
     #[test]
@@ -1650,6 +1720,60 @@ mod tests {
         assert_eq!(choose(Some(" V....D libx264rgb  libx264 RGB\n A....D aac  AAC\n"), Some(hw), true), None);
         // A listing that could not be read: try libx264.
         assert_eq!(choose(None, None, true), Some(Plan { first: x, fallback: None }));
+    }
+
+    #[test]
+    fn videotoolbox_only_for_large_h264_and_hevc() {
+        let both = " V....D libx264  libx264 H.264\n V....D h264_videotoolbox  VideoToolbox H.264 Encoder\n";
+        let hw = "Hardware acceleration methods:\nvideotoolbox\n";
+        let plan = choose(Some(both), Some(hw), true).unwrap();
+        let video = |codec: Option<&str>, w: u32, h: u32| MediaInfo {
+            duration: Some(10.0),
+            video: codec.map(String::from),
+            audio: None,
+            width: Some(w),
+            height: Some(h),
+        };
+        // What runs: the first encoder's arguments for that video.
+        let runs = |info: &MediaInfo| {
+            let p = plan.for_video(info);
+            let a = args(Path::new("/v.mov"), 0.0, p.first).into_iter().map(|s| s.into_string().unwrap()).collect::<Vec<_>>();
+            (p, a.join(" "))
+        };
+        let hardware = |info: MediaInfo, what: &str| {
+            let (p, a) = runs(&info);
+            assert_eq!(p, plan, "{what}: VideoToolbox, libx264 if it fails");
+            assert!(a.contains("-hwaccel videotoolbox") && a.contains("h264_videotoolbox"), "{what}: {a}");
+        };
+        let software = |info: MediaInfo, what: &str| {
+            let (p, a) = runs(&info);
+            assert_eq!(p, Plan { first: Encoder::Libx264, fallback: None }, "{what}: straight to libx264");
+            assert!(!a.contains("videotoolbox") && a.contains("libx264"), "{what}: {a}");
+        };
+        hardware(video(Some("hevc"), 1920, 1080), "hevc 1080p");
+        hardware(video(Some("h264"), 1280, 720), "h264 720p");
+        hardware(video(Some("h264"), 1080, 1920), "h264 portrait 1080x1920");
+        software(video(Some("hevc"), 854, 480), "hevc 480p");
+        software(video(Some("h264"), 1280, 719), "h264 below 720 lines");
+        software(video(Some("mjpeg"), 320, 240), "mjpeg 320x240");
+        software(video(Some("h263"), 352, 288), "h263 352x288");
+        software(video(Some("mjpeg"), 1920, 1080), "mjpeg 1080p");
+        software(video(Some("h263"), 1408, 1152), "h263 at its largest");
+        software(video(Some("mpeg4"), 1920, 1080), "mpeg4 1080p");
+        software(video(Some("mpeg2video"), 1920, 1080), "mpeg2 1080i");
+        software(video(None, 1920, 1080), "unknown codec");
+        software(MediaInfo { height: None, width: None, ..video(Some("hevc"), 0, 0) }, "unknown size");
+        // VideoToolbox listed, the video does not suit it: the same as a
+        // computer without it.
+        let x264_only = choose(Some(" V....D libx264  libx264 H.264\n"), Some(hw), true).unwrap();
+        let small = video(Some("mjpeg"), 320, 240);
+        assert_eq!(plan.for_video(&small), x264_only.for_video(&small));
+        // Without libx264 VideoToolbox is all there is: it is tried anyway.
+        let vt_only = choose(Some(" V....D h264_videotoolbox  VideoToolbox\n"), Some(hw), true).unwrap();
+        assert_eq!(vt_only.for_video(&small), vt_only);
+        // Not on macOS: libx264 whatever the video.
+        let off = choose(Some(both), Some(hw), false).unwrap();
+        assert_eq!(off.for_video(&video(Some("hevc"), 3840, 2160)).first, Encoder::Libx264);
     }
 
     fn frag(t: f64, size: usize) -> Piece {
