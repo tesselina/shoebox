@@ -43,6 +43,12 @@
 //! decoding and encoding it again, and only while the video has no picture
 //! (see `thumbs::browser_poster`).
 //!
+//! Converted video playback (`GET /api/files/{id}/playback?start=`, and
+//! `…/playback/info`, see `playback.rs`): ffmpeg reads the original under the
+//! guard and writes to a pipe; what it makes lives in one buffer in memory for
+//! the whole server, nothing is written anywhere. Only for requests from this
+//! machine (the conversion runs here), only for a video in the index.
+//!
 //! Self-healing paths: when a file is not where the index says (moved in the
 //! Finder while shoebox runs), the server runs the scan's index step in the
 //! background, which finds it again by its hashes.
