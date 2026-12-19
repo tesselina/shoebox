@@ -234,8 +234,39 @@ index; the original is never replaced.
    checksums in the list and in the installer agree (like
    `core/tests/recognize.rs`). The macOS URL and hash are fixed here, from a
    machine with network access to evermeet.cx; Linux and Windows from BtbN.
-2. `playback.rs`: the buffer, the ffmpeg run under the guard, `playback` and
-   `playback/info`; Rust tests.
+2. **Built** (PR #197): `playback.rs`: the buffer, the ffmpeg run under the
+   guard, `playback` and `playback/info`, `playback` in `/api/info`; Rust
+   tests (`core/tests/playback.rs`, the fake `shoebox-fake-ffmpeg`). No page
+   uses it yet. Not foreseen by the spike:
+   - **Budget and a slow reader.** The spike paused ffmpeg only by the
+     furthest reader, so a reader that stops reading kept every fragment it
+     still had to send and the buffer grew past the budget. ffmpeg now also
+     waits while the budget is full of fragments a reader still needs (the
+     other readers then go at its pace), and while nobody reads.
+   - **A reply cut off right after its header** (ffmpeg fails, the original
+     changes) can reach the browser with no header at all: hyper drops the
+     connection before it sent anything. The page treats a failed `fetch` as
+     a stream that was cut off.
+   - **The guard while ffmpeg runs**: the original's stamp is looked at every
+     0.5 s, not only at the end (a paused ffmpeg can run for minutes).
+   - **`ffmpeg -i` can hang too**: killed after 30 s like a run without output;
+     its answer is kept per video and stamp.
+   - **An ffmpeg without H.264** (BtbN's `*-lgpl` builds have no libx264; no
+     VideoToolbox off macOS) gets 501, as no ffmpeg does.
+   - **One buffer for the server**, not per library: `App::playback` is the
+     server's (`Shared::playback`), so two drives never convert at once.
+   - A seek outside the buffer cuts the old reply off (an error, not an end)
+     and reaps the old ffmpeg before the new one starts.
+   - **VideoToolbox on the macOS CI runner** made a keyframe, so a fragment,
+     every 0.4 s (12 frames), the 2 s marks among them. `-g 60` next to the
+     forced keyframes caps it: on the runner a fragment every 2 s, checked by
+     the real-ffmpeg test on macOS. libx264 also adds one at a scene cut.
+   - **VideoToolbox only for H.264 or HEVC of at least 720 lines** (codec and
+     size from `ffmpeg -i`); MJPEG, H.263, MPEG-1/2/4, small or unknown videos
+     go straight to libx264 (`Plan::for_video`). The fall-back after an early
+     failure stays.
+   - **`HEAD` on the stream is 405**: axum answers it with the `GET` handler
+     and drops the body, which would start a conversion for nothing.
 3. Lightbox: the error fallback, MSE player, notice, button; texts in
    `en.json` and `de.json`; mocked tests; the common classes only (frontend
    skill).

@@ -33,6 +33,7 @@ fn start_holding_with(lib: &Library, slow: Option<serve::SlowLog>) -> (serve::Se
             regroup: REGROUP_AT_ONCE,
             hold: Some(hold.clone()),
             slow,
+            playback: None,
         },
         false,
     )
