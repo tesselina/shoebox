@@ -138,6 +138,7 @@ in [open.md](open.md).
 | Groups in the search | 19 | done; hardware |
 | Hidden from the timeline | 20 | done; hardware, people counts open |
 | Year strip, rotate, decoders per build (AVFoundation, stored browser frames) | - | done; Media Foundation posters planned |
+| Converted video playback (ffmpeg into memory, the lightbox's MSE player) | - | done in Chromium on Linux; Safari, Firefox, Apple Silicon, Windows open; ffmpeg installer and remux planned |
 
 ## Licences
 

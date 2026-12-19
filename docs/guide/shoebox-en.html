@@ -534,11 +534,12 @@
         </ul>
       </div>
       <div class="panel">
-        <h3>Video previews and ffmpeg (optional)</h3>
+        <h3>Video previews, playback and ffmpeg (optional)</h3>
         <p>Video previews need nothing extra. On a Mac, <b>Scan</b> makes them with macOS’s own video framework (the one QuickTime uses), for every video QuickTime can play. Where shoebox cannot make one (an older camcorder format, or on Linux), your browser picks a frame the first time the video is on screen, and shoebox keeps it in <code>thumbs.db</code> (the video itself is never changed). <b>ffmpeg</b>, a free tool that picks one frame out of a video, is optional. It helps when:</p>
         <ul>
           <li>on Linux, every video should have its preview right after <b>Scan</b>, not only once it has been on screen;</li>
-          <li>your Mac and your browser cannot read some of your videos: older camcorder files such as <code>.avi</code>, <code>.mkv</code>, <code>.mts</code> or <code>.mpg</code>, or HEVC videos (the format of newer iPhones) on a Windows PC without Microsoft’s <i>HEVC Video Extensions</i>. ffmpeg has its own decoders and needs no add-on. It makes the preview only: such a video still plays only in a browser that can play it.</li>
+          <li>your Mac and your browser cannot read some of your videos: older camcorder files such as <code>.avi</code>, <code>.mkv</code>, <code>.mts</code> or <code>.mpg</code>, or HEVC videos (the format of newer iPhones) on a Windows PC without Microsoft’s <i>HEVC Video Extensions</i>. ffmpeg has its own decoders and needs no add-on.</li>
+          <li>your browser cannot play a video: the viewer then plays it <b>converted</b> by ffmpeg while you watch (see “Viewer and info panel”). Only in the browser on the computer that runs shoebox, one video at a time; nothing is saved.</li>
         </ul>
         <p>shoebox looks for it in the same folder as the <b>shoebox</b> program, the folder <b>program</b> (the file is called <code>ffmpeg</code>, or <code>ffmpeg.exe</code> on Windows) and then on your computer’s <code>PATH</code>, for example after <code>brew install ffmpeg</code>. Or download a static build (one single file) from <a href="https://ffmpeg.org/download.html">ffmpeg.org/download</a> and put it next to the program; it is optional and usually takes 50–100 MB. Which file to take:</p>
         <ul>
@@ -575,7 +576,9 @@
           <h3>Viewer and info panel</h3>
           <p>Click a photo to open it. <b>←</b> and <b>→</b> step through the photos and <b>Esc</b> closes the viewer. <b>ⓘ</b> (or the key <b>i</b>) opens the info panel.</p>
           <p>Videos start playing as soon as they open; <b>p</b> pauses them and plays them on. On a Live Photo, <b>LIVE ▶</b> in the top bar (or <b>p</b>) plays its motion once; pressed again while it plays, it goes back to the still picture.</p>
-          <p>Some older camcorder formats (<code>.avi</code>, <code>.mkv</code>, <code>.mpg</code>, <code>.mts</code>) cannot be played by a browser, although Finder or Explorer plays them. The viewer then says so. Open the info panel, choose <b>Show in Finder / Explorer</b> and play the file in another program; shoebox never changes the video.</p>
+          <p>Some videos cannot be played by a browser, although Finder or Explorer plays them: older camcorder formats (<code>.avi</code>, <code>.mkv</code>, <code>.mpg</code>, <code>.mts</code>), and HEVC (newer iPhones) in Chrome or Firefox on many computers. The viewer notices when the browser shows an error or plays the sound without a picture, and then plays the video <b>converted</b>: shoebox has <code>ffmpeg</code> turn it into a format every browser plays while you watch, starting after a second or two. Jumping to a part that has not come yet takes a moment longer. Files ending in <code>.mts</code>, <code>.m2ts</code>, <code>.ts</code>, <code>.mpg</code> and <code>.mpeg</code> are always played converted (Safari plays them, but gets stuck when you jump). The motion of a Live Photo works the same way.</p>
+          <p>If a video shows a picture but plays without sound (or the other way round), press <b>Play converted</b> in the info panel: it plays the open video converted from where it is. In Chrome the viewer also does this by itself when a video has a sound track but no sound comes after a second.</p>
+          <p>Nothing of the converted video is saved: it exists only in the memory of the computer that runs shoebox while you watch, for one video at a time, and is gone when you open the next one or stop shoebox. The original is only read. Converting needs <code>ffmpeg</code> next to the program (see “Video previews, playback and ffmpeg”) and works only in the browser on that computer, not on an iPad, and only one video at a time. When it cannot, the viewer says why. Then open the info panel, choose <b>Show in Finder / Explorer</b> and play the file in another program; shoebox never changes the video.</p>
           <h4>What the info panel holds</h4>
           <ul>
             <li><b>Date</b>, with its mark and a pencil to set your own (see “Dates and searching by date”).</li>
@@ -1353,7 +1356,7 @@
             <svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg>
           </div>
           <h3>Only on your command</h3>
-          <p>Originals change only through your actions: move, rename, trash. Always a rename, never a copy, and only if the file still matches the index. The only other thing shoebox removes is a new copy of a file the drive already had, and only when you press the button after a scan. Export only reads your originals. Carry over data reads another drive’s index, or a <code>userdata.json</code> you choose, and writes only this drive’s index.</p>
+          <p>Originals change only through your actions: move, rename, trash. Always a rename, never a copy, and only if the file still matches the index. The only other thing shoebox removes is a new copy of a file the drive already had, and only when you press the button after a scan. Export only reads your originals, and so does playing a video converted: the converted video exists only in memory while you watch, one at a time, and is never saved anywhere. Carry over data reads another drive’s index, or a <code>userdata.json</code> you choose, and writes only this drive’s index.</p>
         </li>
         <li>
           <div class="ic-box">
@@ -1377,7 +1380,8 @@
       <div class="panel faq">
         <p><b>The grid is empty.</b> Run <b>Scan</b> in the Control Panel first, then start the photo app.</p>
         <p><b>New photos are missing.</b> Scan again. It is quick: only new and changed files are read.</p>
-        <p><b>A video has no preview.</b> Run <b>Scan</b> (on a Mac it makes previews for every video QuickTime can play), or scroll to the video in the photo app: your browser makes one the first time it is on screen. If it stays empty, neither can read that video; add <code>ffmpeg</code> (see “Good to know”), then run <b>Scan</b>.</p>
+        <p><b>A video has no preview.</b> Run <b>Scan</b> (on a Mac it makes previews for every video QuickTime can play), or scroll to the video in the photo app: your browser makes one the first time it is on screen. If it stays empty, neither can read that video; add <code>ffmpeg</code> (see “Video previews, playback and ffmpeg”), then run <b>Scan</b>.</p>
+        <p><b>A video does not play, or plays without picture or sound.</b> Open the info panel and press <b>Play converted</b>. If there is no such button, shoebox has no <code>ffmpeg</code> (see “Video previews, playback and ffmpeg”) or the photo app is open on another device, such as an iPad: converting works only in the browser on the computer that runs shoebox. “Another video is being converted” means a second window still plays one: close it, or try again in a moment.</p>
         <p><b>The iPad cannot connect.</b> Same Wi-Fi? Started with <code>--lan</code>? Enter the PIN printed in Terminal (on Windows: the black window). Restarting shoebox asks for the PIN again.</p>
         <p><b>There is no Export button.</b> Export saves into the folders of the computer shoebox runs on, so it is only offered in a browser on that computer, not on an iPad. With a tag in the search the button sits next to the tag’s chip; for other photos press ☑, select, and use <b>Export…</b> in the bar.</p>
         <p><b>macOS says “libheif.1.dylib” (or “shoebox”) cannot be opened because Apple cannot check it for malicious software.</b> shoebox was started directly, not with <b>Start shoebox.command</b>. Press <b>OK</b> and double-click <b>Start shoebox.command</b> instead: it takes the download mark off the files in <b>program</b>, then starts shoebox.</p>

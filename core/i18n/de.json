@@ -178,7 +178,7 @@
   "lb.play_converted_hint": "Spielt eine auf diesem Computer umgewandelte Fassung ab, für ein Video ohne Bild oder ohne Ton. Nichts wird gespeichert.",
   "lb.play_local_only": "Dieser Browser kann dieses Video nicht abspielen. shoebox wandelt Videos nur für die Foto-App auf dem Computer um, auf dem shoebox läuft: Öffne das Video dort oder nutze „Original herunterladen“.",
   "lb.play_changed": "Dieses Video hat sich seit dem letzten Scan geändert. Starte Scannen und öffne es dann noch einmal.",
-  "lb.play_no_ffmpeg": "Dieser Browser kann dieses Video nicht abspielen. Zum Umwandeln braucht shoebox ffmpeg im Ordner program, neben shoebox (Anleitung, „Video-Vorschauen und ffmpeg“). Oder nutze im Infofenster „Im Finder / Explorer zeigen“.",
+  "lb.play_no_ffmpeg": "Dieser Browser kann dieses Video nicht abspielen. Zum Umwandeln braucht shoebox ffmpeg im Ordner program, neben shoebox (Anleitung, „Video-Vorschauen, Abspielen und ffmpeg“). Oder nutze im Infofenster „Im Finder / Explorer zeigen“.",
   "lb.play_busy": "Gerade wird ein anderes Video für ein noch offenes Fenster umgewandelt. Schließe es oder versuche es gleich noch einmal.",
   "lb.play_failed": "Dieses Video ließ sich nicht umwandeln. Nutze im Infofenster „Im Finder / Explorer zeigen“ und spiele es in einem anderen Programm ab.",
   "lb.rotate_view_only": "Nur in shoebox gedreht. Die Datei selbst bleibt unverändert, Finder und andere Apps zeigen sie wie zuvor.",

@@ -65,6 +65,14 @@ of working around it. The rules below change only when the user says so.
   folder is allowed after a question (its next scan finds the copies). It only
   answers to a browser on this computer (`/api/export/*`, `info.export`).
   Collection tag and numbering are browser settings, like Maps.
+- Video playback (`playback.rs`): the converted stream is made by an ffmpeg
+  that reads the original under the guard and writes only to a pipe; its
+  result lives in memory only, for one video at a time; nothing about it is
+  written to a drive, to the program folder or anywhere on the computer (no
+  temporary file, no log); it answers only to a request for a video in the
+  index, and only from this computer; the original is never replaced. The
+  lightbox (`core/web/playback.js`) plays the original first and asks for the
+  converted stream only when the browser cannot play it (or "Play converted").
 - A library registered in `libraries/libraries.json` next to the program folder (phase 16,
   index in `libraries/<name>/`, not in the
   root) is read-only: `libraries::ensure_writable(root)` is the first line of

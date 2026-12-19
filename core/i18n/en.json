@@ -178,7 +178,7 @@
   "lb.play_converted_hint": "Plays a copy converted on this computer, for a video with no picture or no sound. Nothing is saved.",
   "lb.play_local_only": "This browser cannot play this video. shoebox converts videos only for the photo app on the computer that runs shoebox: open the video there, or use Download original.",
   "lb.play_changed": "This video changed since the last scan. Run Scan, then open it again.",
-  "lb.play_no_ffmpeg": "This browser cannot play this video. To convert it, shoebox needs ffmpeg in the folder program, next to shoebox (the guide, “Video previews and ffmpeg”). Or use Show in Finder / Explorer in the info panel.",
+  "lb.play_no_ffmpeg": "This browser cannot play this video. To convert it, shoebox needs ffmpeg in the folder program, next to shoebox (the guide, “Video previews, playback and ffmpeg”). Or use Show in Finder / Explorer in the info panel.",
   "lb.play_busy": "Another video is being converted for a window that is still open. Close it, or try again in a moment.",
   "lb.play_failed": "This video could not be converted. Use Show in Finder / Explorer in the info panel and play it in another program.",
   "lb.rotate_view_only": "Turned in shoebox only. The file itself is not changed, so Finder and other apps show it as before.",

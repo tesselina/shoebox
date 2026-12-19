@@ -115,8 +115,15 @@ have one on PATH):
    `shoebox scan` again: videos that had no preview get one, and the "no
    ffmpeg" note disappears from the status line in the web UI.
 
-shoebox only ever runs ffmpeg to read a video and pipe one frame to itself;
-it never writes next to the original. Order and reasons: "Decoders" in
+With ffmpeg the photo app also plays the videos the browser cannot (an
+`.avi`, `.mts`, HEVC in Chrome or Firefox): the lightbox tries the original
+first and, when it does not play, has ffmpeg convert it to H.264/AAC while you
+watch (`core/src/playback.rs`, `core/web/playback.js`). Only for the browser on
+the computer that runs shoebox, one video at a time; the converted video lives
+in memory only and is never saved.
+
+shoebox only ever runs ffmpeg to read a video and pipe one frame, or the
+converted video, to itself; it never writes next to the original. Order and reasons: "Decoders" in
 docs/decisions.md (Media Foundation on Windows is planned).
 Static ffmpeg builds are GPL; fine for your own drive, check the terms
 before passing the drive's binaries on.
