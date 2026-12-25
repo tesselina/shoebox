@@ -170,6 +170,10 @@ the iPad opens `http://<ip>:7878/`. A restart of `serve` asks for the PIN again
       (step 2), and a request over 1 s prints a line with what it waited for
       (step 3, stderr), and a thin line under the top bar shows a slow request
       (step 4); left: one to measure first (step 5): [design/responsiveness.md](design/responsiveness.md).
+- [ ] **Fewer reads in scan and recognition**: an original is read up to
+      seven times (index, thumbnail, full hash, faces, turned faces, pets,
+      text); indexing read 2.4 MB per file on a slow drive; the pets pass uses
+      2 of 8 threads (1.8 pictures/s): [design/fewer-reads.md](design/fewer-reads.md).
 - [ ] Media Foundation posters on Windows ("Decoders per build", step 5).
 - [ ] Server-side texts in both languages (API errors, job labels in the
       launcher, CLI): needs stable error codes; optional (phase 8).
